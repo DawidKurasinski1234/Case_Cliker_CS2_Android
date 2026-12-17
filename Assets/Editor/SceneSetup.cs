@@ -48,6 +48,7 @@ public static class SceneSetup
         circleSprite = GenerateSprite("Circle.png", 512, 512, 256, false);
 
         ConfigurePlayerSettings();
+        EnsureBrightFontMaterial();
 
         GameObject[] roots = scene.GetRootGameObjects();
         GameObject canvasGo = roots.FirstOrDefault(g => g.name == "Canvas");
@@ -146,6 +147,23 @@ public static class SceneSetup
         PlayerSettings.allowedAutorotateToLandscapeLeft = true;
         PlayerSettings.allowedAutorotateToLandscapeRight = true;
         PlayerSettings.useAnimatedAutorotation = true;
+    }
+
+    // Kolor napisu TMP = kolor wierzchołków x _FaceColor materiału czcionki. Ciemny _FaceColor
+    // we wspólnym materiale przyciemniał WSZYSTKIE napisy, dlatego wymuszamy biały.
+    private static void EnsureBrightFontMaterial()
+    {
+        TMP_FontAsset font = TMP_Settings.defaultFontAsset;
+        if (font == null || font.material == null) return;
+
+        Material mat = font.material;
+        if (mat.GetColor(ShaderUtilities.ID_FaceColor) != Color.white)
+        {
+            mat.SetColor(ShaderUtilities.ID_FaceColor, Color.white);
+            mat.SetColor(ShaderUtilities.ID_OutlineColor, Color.black);
+            EditorUtility.SetDirty(mat);
+            AssetDatabase.SaveAssetIfDirty(mat);
+        }
     }
 
     private static void BuildSidebar(Transform canvas, UIManager ui)
@@ -482,8 +500,6 @@ public static class SceneSetup
     {
         ui.toastText = Text(canvas, "ToastText", "", 34, TextAlignmentOptions.Center, Color.white, FontStyles.Bold);
         SetRect(ui.toastText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(140, -130), new Vector2(1000, 60));
-        ui.toastText.outlineWidth = 0.2f;
-        ui.toastText.outlineColor = Color.black;
         ui.toastText.transform.SetAsLastSibling();
         ui.toastText.gameObject.SetActive(false);
     }
@@ -603,6 +619,7 @@ public static class SceneSetup
         Transform t = Child(parent, name);
         TextMeshProUGUI tmp = Comp<TextMeshProUGUI>(t.gameObject);
         if (tmp.font == null) tmp.font = TMP_Settings.defaultFontAsset;
+        tmp.fontSharedMaterial = tmp.font.material; // bez kopii materiału — kolor napisu ustawia tylko tmp.color
         tmp.text = text;
         tmp.fontSize = size;
         tmp.alignment = align;
