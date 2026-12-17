@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "id": "case_dreams_nightmares",
+      "name": "Dreams & Nightmares Case",
+      "unlockCost": 2.50,
+      "skins": [
+        {
+          "id": "gold_butterfly_emerald",
+          "name": "★ Butterfly Knife | Gamma Doppler",
+          "rarity": "Gold",
+          "basePrice": 1800.00,
+          "imageUrl": "https://community.cloudflare.steamstatic.com/economy/image/-9a81dlWLwJ2UUGcVs_nsVtzdOEdtWwKGZZLQHTxDZ7I56KU0Zwwo4NUX4oFJZEHLbXH5ApeO4YmlhxYQknCRvCo04DEVlxkKgpovbSsLQJf2PLacDBA5ciJlY20k_jkI7fUhFRB4MRij7r--YXygED6_Uo6Y2H6cI-XcQVoYwyGr1K7xLrs1pW8v8ifzXcy6CQh7SrfzAv3309P-07u6w"
+        },
+        {
+          "id": "ak47_nightwish",
+          "name": "AK-47 | Nightwish",
+          "rarity": "Covert",
+          "basePrice": 45.50,
+          "imageUrl": "https://community.cloudflare.steamstatic.com/economy/image/-9a81dlWLwJ2UUGcVs_nsVtzdOEdtWwKGZZLQHTxDZ7I56KU0Zwwo4NUX4oFJZEHLbXH5ApeO4YmlhxYQknCRvCo04DEVlxkKgpot7HxfDhjxszJemkV09-5lpKKqPrxN7LEmyVQ7MEpiLuSrYmnjQO3-UdsZGHyd4_Bd1RvNQ7T_FDrw-_ng5Pu75iY1zI97bhLsvQz"
+        },
+        {
+          "id": "mp9_starlight",
+          "name": "MP9 | Starlight Protector",
+          "rarity": "Classified",
+          "basePrice": 12.30,
+          "imageUrl": "https://community.cloudflare.steamstatic.com/economy/image/-9a81dlWLwJ2UUGcVs_nsVtzdOEdtWwKGZZLQHTxDZ7I56KU0Zwwo4NUX4oFJZEHLbXH5ApeO4YmlhxYQknCRvCo04DEVlxkKgpou6r8FAZt7P7YKAJF4N27kL-HnvD8J_XSwGkHu5Mn2OrE9tSn2gHg_0o4Z2jyJ9LBdQM2ZwnW-1C3xL29gIj84spK22y9Cg"
+        },
+        {
+          "id": "usp_ticket_to_hell",
+          "name": "USP-S | Ticket to Hell",
+          "rarity": "Restricted",
+          "basePrice": 2.10,
+          "imageUrl": "https://community.cloudflare.steamstatic.com/economy/image/-9a81dlWLwJ2UUGcVs_nsVtzdOEdtWwKGZZLQHTxDZ7I56KU0Zwwo4NUX4oFJZEHLbXH5ApeO4YmlhxYQknCRvCo04DEVlxkKgpoo6m1FBRp3_bGcjhQ09-jq5WYh8j_OrfdqWdY781lxOrH9tyl2w3jqEVrZ233LI-XdgI9aV2F-lO7wezthJ-5uZ_Ay3Fj6yI8pSGK2A2W_w"
+        },
+        {
+          "id": "mac10_ensnared",
+          "name": "MAC-10 | Ensnared",
+          "rarity": "Mil-Spec",
+          "basePrice": 0.15,
+          "imageUrl": "https://community.cloudflare.steamstatic.com/economy/image/-9a81dlWLwJ2UUGcVs_nsVtzdOEdtWwKGZZLQHTxDZ7I56KU0Zwwo4NUX4oFJZEHLbXH5ApeO4YmlhxYQknCRvCo04DEVlxkKgpou7umGjdhyfT3fC9Q7c6JmImHnuXLPr7Vn35cpsAk3LuXp9ml2Q218hY4azj3I4WXdFVrZ1rW-1C9xO-518G6v87Kz3M263F3-z-DyBO-aM_U"
+        }
+      ]
+    }
+  ]
+}
