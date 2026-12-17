@@ -2,87 +2,99 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 
+// Rozmyte tło pod nakładką (np. RewardPopup) w stylu CS2 Panorama.
+// Jednorazowo przy włączeniu: zrzut ekranu w pełnej rozdzielczości -> kilka kroków pomniejszania na GPU
+// (filtrowanie dwuliniowe) -> powiększenie z powrotem. Daje gładkie rozmycie bez pikseli i bez pracy CPU.
 [RequireComponent(typeof(RawImage))]
 public class UIBlurOverlay : MonoBehaviour
 {
-    [Range(1, 8)]
-    public int downsampleFactor = 4; // Im większa wartość, tym mocniejsze rozmycie i mniejsze zużycie RAM
-    public Color tintColor = new Color(0.08f, 0.10f, 0.14f, 0.78f); // Ciemny odcień Panoramy CS2
+    [Range(2, 6)]
+    public int blurSteps = 4; // każdy krok to pomniejszenie x2 — więcej = mocniejsze rozmycie
+    public Color tintColor = new Color(0.05f, 0.06f, 0.08f, 0.82f); // Ciemny odcień Panoramy CS2
+    [Tooltip("Na DirectX/Vulkan/Metal zrzut ekranu bywa odwrócony w pionie — zaznacz/odznacz, jeśli tło jest do góry nogami")]
+    public bool flipVertically = true;
 
     private RawImage targetRawImage;
-    private Texture2D capturedTexture;
+    private RenderTexture blurredTexture;
+    private CanvasGroup parentGroup; // ukrywa zawartość nakładki na czas zrzutu, żeby nie trafiła do rozmytego tła
 
     void Awake()
     {
         targetRawImage = GetComponent<RawImage>();
         targetRawImage.color = tintColor;
+        flipVertically = flipVertically && SystemInfo.graphicsUVStartsAtTop;
+
+        if (transform.parent != null && !transform.parent.TryGetComponent(out parentGroup))
+        {
+            parentGroup = transform.parent.gameObject.AddComponent<CanvasGroup>();
+        }
     }
 
-    // Wywoływane automatycznie za każdym razem, gdy zakładka zostaje włączona
+    // Wywoływane automatycznie za każdym razem, gdy nakładka zostaje włączona
     void OnEnable()
     {
         StartCoroutine(CaptureAndBlurBackground());
     }
 
-    private IEnumerator CaptureAndBlurBackground()
+    void OnDisable()
     {
-        // Ukrywamy na jedną klatkę samą nakładkę, żeby sfotografować czysty ekran główny pod spodem
-        targetRawImage.enabled = false;
-        yield return new WaitForEndOfFrame();
-
-        int width = Screen.width / downsampleFactor;
-        int height = Screen.height / downsampleFactor;
-
-        if (capturedTexture == null || capturedTexture.width != width || capturedTexture.height != height)
-        {
-            if (capturedTexture != null) Destroy(capturedTexture);
-            capturedTexture = new Texture2D(width, height, TextureFormat.RGB24, false);
-            capturedTexture.filterMode = FilterMode.Bilinear;
-        }
-
-        // Pobieramy aktualny widok ekranu
-        RenderTexture rt = RenderTexture.GetTemporary(width, height, 0);
-        ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
-
-        RenderTexture.active = rt;
-        capturedTexture.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-        capturedTexture.Apply();
-
-        // Lekkie rozmycie pudełkowe (Box Blur) na niskiej rozdzielczości (< 1ms)
-        ApplyFastBoxBlur(capturedTexture, 2);
-
-        RenderTexture.active = null;
-        RenderTexture.ReleaseTemporary(rt);
-
-        targetRawImage.texture = capturedTexture;
-        targetRawImage.enabled = true;
+        // Jeśli nakładkę zamknięto w trakcie zrzutu — przywracamy widoczność
+        if (parentGroup != null) parentGroup.alpha = 1f;
     }
 
-    private void ApplyFastBoxBlur(Texture2D tex, int iterations)
+    void OnDestroy()
     {
-        Color[] pixels = tex.GetPixels();
-        Color[] blurred = new Color[pixels.Length];
-        int w = tex.width;
-        int h = tex.height;
+        if (blurredTexture != null) blurredTexture.Release();
+    }
 
-        for (int iter = 0; iter < iterations; iter++)
+    private IEnumerator CaptureAndBlurBackground()
+    {
+        // Na jedną klatkę ukrywamy nakładkę, żeby sfotografować czysty ekran pod spodem
+        targetRawImage.enabled = false;
+        if (parentGroup != null) parentGroup.alpha = 0f;
+        yield return new WaitForEndOfFrame();
+
+        int width = Screen.width;
+        int height = Screen.height;
+
+        RenderTexture full = RenderTexture.GetTemporary(width, height, 0);
+        ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
+
+        // Pomniejszanie krok po kroku (każdy Blit uśrednia piksele dzięki filtrowaniu dwuliniowemu)
+        RenderTexture current = full;
+        int w = width, h = height;
+        for (int i = 0; i < blurSteps; i++)
         {
-            for (int y = 1; y < h - 1; y++)
-            {
-                for (int x = 1; x < w - 1; x++)
-                {
-                    int idx = y * w + x;
-                    blurred[idx] = (
-                        pixels[idx] +
-                        pixels[idx - 1] + pixels[idx + 1] +
-                        pixels[idx - w] + pixels[idx + w]
-                    ) * 0.2f;
-                }
-            }
-            System.Array.Copy(blurred, pixels, pixels.Length);
+            w = Mathf.Max(1, w / 2);
+            h = Mathf.Max(1, h / 2);
+            RenderTexture next = RenderTexture.GetTemporary(w, h, 0);
+            next.filterMode = FilterMode.Bilinear;
+            if (i == 0 && flipVertically)
+                Graphics.Blit(current, next, new Vector2(1f, -1f), new Vector2(0f, 1f));
+            else
+                Graphics.Blit(current, next);
+            RenderTexture.ReleaseTemporary(current);
+            current = next;
         }
 
-        tex.SetPixels(pixels);
-        tex.Apply();
+        // Powiększenie o dwa kroki z powrotem — wygładza "kwadraty" przy rozciąganiu na cały ekran
+        int finalW = Mathf.Max(1, width >> Mathf.Max(0, blurSteps - 2));
+        int finalH = Mathf.Max(1, height >> Mathf.Max(0, blurSteps - 2));
+        RenderTexture up = RenderTexture.GetTemporary(Mathf.Min(finalW, w * 2), Mathf.Min(finalH, h * 2), 0);
+        up.filterMode = FilterMode.Bilinear;
+        Graphics.Blit(current, up);
+        RenderTexture.ReleaseTemporary(current);
+
+        if (blurredTexture == null || blurredTexture.width != finalW || blurredTexture.height != finalH)
+        {
+            if (blurredTexture != null) blurredTexture.Release();
+            blurredTexture = new RenderTexture(finalW, finalH, 0) { filterMode = FilterMode.Bilinear };
+        }
+        Graphics.Blit(up, blurredTexture);
+        RenderTexture.ReleaseTemporary(up);
+
+        targetRawImage.texture = blurredTexture;
+        targetRawImage.enabled = true;
+        if (parentGroup != null) parentGroup.alpha = 1f;
     }
 }

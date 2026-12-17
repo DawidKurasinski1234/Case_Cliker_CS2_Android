@@ -36,14 +36,16 @@ public class EconomyManager : MonoBehaviour
         HandlePassiveIncome();
         HandleComboAndFever();
 
-        // TESTY W KONSOLI (usuń lub zakomentuj po podpięciu UI)
+#if UNITY_EDITOR
+        // Skróty testowe — tylko w Edytorze (w buildzie gra działa przez UI)
         if (Input.GetKeyDown(KeyCode.C)) RegisterClick(); // Klawisz C = Kliknięcie
         if (Input.GetKeyDown(KeyCode.U)) BuyClickUpgrade(); // Klawisz U = Ulepszenie kliku
         if (Input.GetKeyDown(KeyCode.B)) BuyBotUpgrade(); // Klawisz B = Zakup bota
+#endif
     }
 
     // Wywoływane przy każdym kliknięciu w ekran/przycisk
-    public void RegisterClick()
+    public double RegisterClick()
     {
         // 1. Podbijanie Combo
         comboDecayTimer = comboDecayDuration;
@@ -70,7 +72,15 @@ public class EconomyManager : MonoBehaviour
         credits += earned;
 
         string feverTag = isFeverActive ? "[RUSH B x5!] " : "";
+#if UNITY_EDITOR
         Debug.Log($"{feverTag}Klik! +${earned:F2} (Combo: x{currentComboMultiplier:F2}) | Portfel: ${credits:F2} | Fever: {feverProgress}/{clicksToTriggerFever}");
+#endif
+        return earned;
+    }
+
+    public double GetClickValue()
+    {
+        return Math.Round(baseClickValue * clickUpgradeLevel, 2);
     }
 
     private void ActivateFeverTime()
@@ -170,6 +180,16 @@ public class EconomyManager : MonoBehaviour
         if (credits >= amount)
         {
             credits -= amount;
+            return true;
+        }
+        return false;
+    }
+
+    public bool SpendKey()
+    {
+        if (premiumKeys > 0)
+        {
+            premiumKeys--;
             return true;
         }
         return false;

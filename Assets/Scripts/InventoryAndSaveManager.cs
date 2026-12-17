@@ -6,9 +6,17 @@ using UnityEngine;
 public class InventoryAndSaveManager : MonoBehaviour
 {
     public EconomyManager economyManager;
+    public DatabaseManager databaseManager; // do odświeżania danych skinów (np. linków do obrazków) w starych zapisach
     public List<DroppedItem> playerInventory = new List<DroppedItem>();
 
+    [Tooltip("Co ile sekund zapisywać grę automatycznie (kredyty z klikania nie wywołują zapisu same z siebie)")]
+    public float autoSaveInterval = 30f;
+
+    // UI nasłuchuje tego zdarzenia, żeby przebudować siatkę ekwipunku
+    public event Action OnInventoryChanged;
+
     private string saveFilePath;
+    private float autoSaveTimer;
 
     void Awake()
     {
@@ -23,7 +31,15 @@ public class InventoryAndSaveManager : MonoBehaviour
 
     void Update()
     {
-        // TESTY W KONSOLI (klawisz S = sprzedaj najstarszego skina z ekwipunku)
+        autoSaveTimer += Time.unscaledDeltaTime;
+        if (autoSaveTimer >= autoSaveInterval)
+        {
+            autoSaveTimer = 0f;
+            SaveGame();
+        }
+
+#if UNITY_EDITOR
+        // Skrót testowy — tylko w Edytorze (klawisz S = sprzedaj najstarszego skina z ekwipunku)
         if (Input.GetKeyDown(KeyCode.S))
         {
             if (playerInventory.Count > 0)
@@ -35,12 +51,14 @@ public class InventoryAndSaveManager : MonoBehaviour
                 Debug.Log("Ekwipunek jest pusty! Najpierw wylosuj skina Spacją.");
             }
         }
+#endif
     }
 
     public void AddItemToInventory(DroppedItem newItem)
     {
         playerInventory.Add(newItem);
         SaveGame();
+        OnInventoryChanged?.Invoke();
         Debug.Log($"Dodano do ekwipunku: {newItem.baseSkin.name}. Łącznie przedmiotów: {playerInventory.Count}");
     }
 
@@ -51,8 +69,28 @@ public class InventoryAndSaveManager : MonoBehaviour
             playerInventory.Remove(itemToSell);
             economyManager.AddCredits(itemToSell.finalPrice);
             SaveGame();
+            OnInventoryChanged?.Invoke();
             Debug.Log($"SPRZEDANO: {itemToSell.baseSkin.name} za +${itemToSell.finalPrice:F2} | Portfel: ${economyManager.credits:F2} | Zostało skinów: {playerInventory.Count}");
         }
+    }
+
+    public void SellAll()
+    {
+        if (playerInventory.Count == 0) return;
+
+        double total = GetTotalValue();
+        playerInventory.Clear();
+        economyManager.AddCredits(total);
+        SaveGame();
+        OnInventoryChanged?.Invoke();
+        Debug.Log($"SPRZEDANO WSZYSTKO za +${total:F2} | Portfel: ${economyManager.credits:F2}");
+    }
+
+    public double GetTotalValue()
+    {
+        double total = 0;
+        foreach (DroppedItem item in playerInventory) total += item.finalPrice;
+        return Math.Round(total, 2);
     }
 
     public void SaveGame()
@@ -83,6 +121,7 @@ public class InventoryAndSaveManager : MonoBehaviour
             economyManager.clickUpgradeLevel = data.clickUpgradeLevel;
             economyManager.botLevel = data.botLevel;
             playerInventory = data.inventory ?? new List<DroppedItem>();
+            RelinkSkinsWithDatabase();
 
             // Obliczanie zarobków Offline z Botów
             if (!string.IsNullOrEmpty(data.lastSaveTime) && economyManager.botLevel > 0)
@@ -102,10 +141,37 @@ public class InventoryAndSaveManager : MonoBehaviour
             }
 
             Debug.Log($"Wczytano zapis gry! Portfel: ${economyManager.credits:F2}, Ekwipunek: {playerInventory.Count} szt.");
+            OnInventoryChanged?.Invoke();
         }
         else
         {
             Debug.Log("Brak pliku zapisu — rozpoczęto nową grę.");
+        }
+    }
+
+    // Zapis trzyma kopię WeaponSkin, więc po zmianie items_db.json (np. poprawionych linkach do obrazków)
+    // stare przedmioty miałyby nieaktualne dane — podmieniamy je na wersję z bazy, szukając po nazwie.
+    private void RelinkSkinsWithDatabase()
+    {
+        if (databaseManager == null || databaseManager.loadedDatabase == null) return;
+
+        Dictionary<string, WeaponSkin> byName = new Dictionary<string, WeaponSkin>();
+        foreach (WeaponCase c in databaseManager.loadedDatabase.cases)
+        {
+            foreach (WeaponSkin s in c.skins)
+            {
+                if (!byName.ContainsKey(s.name)) byName[s.name] = s;
+            }
+        }
+
+        foreach (DroppedItem item in playerInventory)
+        {
+            if (item.baseSkin != null && byName.TryGetValue(item.baseSkin.name, out WeaponSkin fresh))
+            {
+                item.baseSkin.id = fresh.id;
+                item.baseSkin.imageUrl = fresh.imageUrl;
+                item.baseSkin.rarity = fresh.rarity;
+            }
         }
     }
 

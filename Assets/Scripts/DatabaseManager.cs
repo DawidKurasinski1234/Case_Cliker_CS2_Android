@@ -19,13 +19,6 @@ public class DatabaseManager : MonoBehaviour
             Debug.LogError("Nie znaleziono pliku items_db.json w folderze Resources!");
             return;
         }
-        Debug.Log("SUROWY JSON Z PLIKU:\n" + jsonFile.text);
-
-        if (jsonFile == null)
-        {
-            Debug.LogError("Nie znaleziono pliku items_db.json w folderze Resources!");
-            return;
-        }
 
         loadedDatabase = JsonUtility.FromJson<CaseDatabase>(jsonFile.text);
 

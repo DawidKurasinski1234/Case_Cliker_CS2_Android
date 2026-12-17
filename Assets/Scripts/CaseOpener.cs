@@ -10,27 +10,38 @@ public class CaseOpener : MonoBehaviour
     public EconomyManager economyManager;
     public InventoryAndSaveManager inventoryManager;
 
+#if UNITY_EDITOR
+    // Skrót testowy — tylko w Edytorze (Spacja = otwórz pierwszą skrzynkę)
     void Update()
     {
-        if (Input.GetKeyDown(KeyCode.Space))
+        if (Input.GetKeyDown(KeyCode.Space) && databaseManager != null && databaseManager.loadedDatabase != null
+            && databaseManager.loadedDatabase.cases.Count > 0)
         {
-            if (databaseManager != null && databaseManager.loadedDatabase.cases.Count > 0)
-            {
-                WeaponCase targetCase = databaseManager.loadedDatabase.cases[0];
-
-                if (economyManager.SpendCredits(targetCase.unlockCost))
-                {
-                    DroppedItem reward = OpenCase(targetCase);
-                    inventoryManager.AddItemToInventory(reward);
-                    string stTag = reward.isStatTrak ? "[StatTrak™] " : "";
-                    Debug.Log($"OTWARTO! WYLOSOWANO: {stTag}{reward.baseSkin.name} ({reward.wear}) -> Wartość: ${reward.finalPrice:F2}");
-                }
-                else
-                {
-                    Debug.LogWarning($"Za mało kredytów! Koszt: ${targetCase.unlockCost:F2}, Masz: ${economyManager.credits:F2}");
-                }
-            }
+            TryOpenCase(databaseManager.loadedDatabase.cases[0], false);
         }
+    }
+#endif
+
+    // Pobiera opłatę (kredyty albo klucz premium), losuje przedmiot i dodaje go do ekwipunku.
+    // Zwraca null, jeśli gracza nie stać.
+    public DroppedItem TryOpenCase(WeaponCase targetCase, bool useKey)
+    {
+        if (targetCase == null || targetCase.skins == null || targetCase.skins.Count == 0) return null;
+
+        bool paid = useKey ? economyManager.SpendKey() : economyManager.SpendCredits(targetCase.unlockCost);
+        if (!paid)
+        {
+            Debug.LogWarning(useKey
+                ? "Brak kluczy premium!"
+                : $"Za mało kredytów! Koszt: ${targetCase.unlockCost:F2}, Masz: ${economyManager.credits:F2}");
+            return null;
+        }
+
+        DroppedItem reward = OpenCase(targetCase);
+        inventoryManager.AddItemToInventory(reward);
+        string stTag = reward.isStatTrak ? "[StatTrak™] " : "";
+        Debug.Log($"OTWARTO! WYLOSOWANO: {stTag}{reward.baseSkin.name} ({reward.wear}) -> Wartość: ${reward.finalPrice:F2}");
+        return reward;
     }
 
     public DroppedItem OpenCase(WeaponCase targetCase)

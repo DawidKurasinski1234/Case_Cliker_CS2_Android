@@ -17,6 +17,7 @@ public class WeaponCase
     public string id;
     public string name;
     public float unlockCost;
+    public string imageUrl; // opcjonalne — ikona skrzynki z CDN Steama
     public List<WeaponSkin> skins;
 }
 
