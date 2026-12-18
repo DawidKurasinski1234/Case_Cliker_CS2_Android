@@ -7,13 +7,20 @@ public class InventoryAndSaveManager : MonoBehaviour
 {
     public EconomyManager economyManager;
     public DatabaseManager databaseManager; // do odświeżania danych skinów (np. linków do obrazków) w starych zapisach
+    public RankManager rankManager;
     public List<DroppedItem> playerInventory = new List<DroppedItem>();
+    public List<CaseStack> ownedCases = new List<CaseStack>();
+    public List<string> purchasedCaseUnlocks = new List<string>(); // jednorazowe odblokowania skrzynek za kredyty
+
+    // Zmiana wersji = zapis ze starą ekonomią zostaje zignorowany (nowa gra). 2: skrzynka + klucz, rangi, nowy balans.
+    public const int CurrentSaveVersion = 2;
 
     [Tooltip("Co ile sekund zapisywać grę automatycznie (kredyty z klikania nie wywołują zapisu same z siebie)")]
     public float autoSaveInterval = 30f;
 
     // UI nasłuchuje tego zdarzenia, żeby przebudować siatkę ekwipunku
     public event Action OnInventoryChanged;
+    public event Action OnCasesChanged;
 
     private string saveFilePath;
     private float autoSaveTimer;
@@ -86,6 +93,53 @@ public class InventoryAndSaveManager : MonoBehaviour
         Debug.Log($"SPRZEDANO WSZYSTKO za +${total:F2} | Portfel: ${economyManager.credits:F2}");
     }
 
+    public int GetCaseCount(string caseId)
+    {
+        CaseStack stack = ownedCases.Find(c => c.caseId == caseId);
+        return stack != null ? stack.count : 0;
+    }
+
+    public void AddCase(string caseId, int amount)
+    {
+        CaseStack stack = ownedCases.Find(c => c.caseId == caseId);
+        if (stack == null)
+        {
+            stack = new CaseStack { caseId = caseId, count = 0 };
+            ownedCases.Add(stack);
+        }
+        stack.count += amount;
+        OnCasesChanged?.Invoke();
+    }
+
+    public bool RemoveCase(string caseId, int amount)
+    {
+        CaseStack stack = ownedCases.Find(c => c.caseId == caseId);
+        if (stack == null || stack.count < amount) return false;
+        stack.count -= amount;
+        if (stack.count == 0) ownedCases.Remove(stack);
+        OnCasesChanged?.Invoke();
+        return true;
+    }
+
+    public bool IsCaseUnlockPurchased(string caseId)
+    {
+        return purchasedCaseUnlocks.Contains(caseId);
+    }
+
+    public void AddPurchasedUnlock(string caseId)
+    {
+        if (!purchasedCaseUnlocks.Contains(caseId)) purchasedCaseUnlocks.Add(caseId);
+        SaveGame();
+        OnCasesChanged?.Invoke();
+    }
+
+    public int GetTotalCaseCount()
+    {
+        int total = 0;
+        foreach (CaseStack stack in ownedCases) total += stack.count;
+        return total;
+    }
+
     public double GetTotalValue()
     {
         double total = 0;
@@ -97,11 +151,17 @@ public class InventoryAndSaveManager : MonoBehaviour
     {
         SaveData data = new SaveData
         {
+            saveVersion = CurrentSaveVersion,
             credits = economyManager.credits,
             premiumKeys = economyManager.premiumKeys,
             clickUpgradeLevel = economyManager.clickUpgradeLevel,
             botLevel = economyManager.botLevel,
+            luckLevel = economyManager.luckLevel,
             inventory = playerInventory,
+            ownedCases = ownedCases,
+            unlockedCases = purchasedCaseUnlocks,
+            xp = rankManager != null ? rankManager.xp : 0,
+            clicksTowardXp = rankManager != null ? rankManager.clicksTowardXp : 0,
             lastSaveTime = DateTime.UtcNow.ToBinary().ToString()
         };
 
@@ -116,11 +176,22 @@ public class InventoryAndSaveManager : MonoBehaviour
             string json = File.ReadAllText(saveFilePath);
             SaveData data = JsonUtility.FromJson<SaveData>(json);
 
+            if (data == null || data.saveVersion < CurrentSaveVersion)
+            {
+                Debug.LogWarning($"[ZAPIS] Zapis w starej wersji ({data?.saveVersion ?? 0} < {CurrentSaveVersion}) — nowa ekonomia, zaczynamy od nowa.");
+                StartNewGame();
+                return;
+            }
+
             economyManager.credits = data.credits;
             economyManager.premiumKeys = data.premiumKeys;
             economyManager.clickUpgradeLevel = data.clickUpgradeLevel;
             economyManager.botLevel = data.botLevel;
+            economyManager.luckLevel = data.luckLevel;
             playerInventory = data.inventory ?? new List<DroppedItem>();
+            ownedCases = data.ownedCases ?? new List<CaseStack>();
+            purchasedCaseUnlocks = data.unlockedCases ?? new List<string>();
+            if (rankManager != null) rankManager.SetState(data.xp, data.clicksTowardXp);
             RelinkSkinsWithDatabase();
 
             // Obliczanie zarobków Offline z Botów
@@ -142,11 +213,31 @@ public class InventoryAndSaveManager : MonoBehaviour
 
             Debug.Log($"Wczytano zapis gry! Portfel: ${economyManager.credits:F2}, Ekwipunek: {playerInventory.Count} szt.");
             OnInventoryChanged?.Invoke();
+            OnCasesChanged?.Invoke();
         }
         else
         {
-            Debug.Log("Brak pliku zapisu — rozpoczęto nową grę.");
+            StartNewGame();
         }
+    }
+
+    // Nowa gra: wartości startowe z EconomyManager + jedna darmowa skrzynka na zachętę
+    private void StartNewGame()
+    {
+        playerInventory = new List<DroppedItem>();
+        ownedCases = new List<CaseStack>();
+        purchasedCaseUnlocks = new List<string>();
+        if (rankManager != null) rankManager.SetState(0, 0);
+
+        if (databaseManager != null && databaseManager.loadedDatabase != null && databaseManager.loadedDatabase.cases.Count > 0)
+        {
+            AddCase(databaseManager.loadedDatabase.cases[0].id, 1);
+        }
+
+        Debug.Log("Rozpoczęto nową grę.");
+        SaveGame();
+        OnInventoryChanged?.Invoke();
+        OnCasesChanged?.Invoke();
     }
 
     // Zapis trzyma kopię WeaponSkin, więc po zmianie items_db.json (np. poprawionych linkach do obrazków)

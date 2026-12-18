@@ -17,8 +17,12 @@ public class UIManager : MonoBehaviour
     public DatabaseManager database;
     public SteamMarketManager market;
     public UpgraderManager upgrader;
+    public RankManager rank;
 
-    [Header("Zakładki (kolejność: Zarabiaj, Skrzynki, Ekwipunek, Minigry, Sklep)")]
+    // Indeksy zakładek (kolejność w panels / tabButtons)
+    public const int TabClicker = 0, TabUpgrades = 1, TabCases = 2, TabInventory = 3, TabMinigames = 4, TabShop = 5;
+
+    [Header("Zakładki (kolejność: Zarabiaj, Ulepszenia, Skrzynki, Ekwipunek, Minigry, Sklep)")]
     public GameObject[] panels;
     public Button[] tabButtons;
     public Color tabNormalColor = new Color(0.145f, 0.176f, 0.22f, 1f);
@@ -28,30 +32,46 @@ public class UIManager : MonoBehaviour
 
     [Header("Górny HUD")]
     public TMP_Text creditsText;
-    public TMP_Text keysText;
     public TMP_Text comboText;
-    public Slider feverSlider;
-    public TMP_Text feverLabel;
-    public Image feverFill;
     public TMP_Text toastText;
+
+    [Header("Ranga (pasek boczny)")]
+    public TMP_Text rankNameText;
+    public Slider xpSlider;
+    public TMP_Text xpText;
 
     [Header("Panel: Zarabiaj")]
     public Button clickAreaBtn;
+    public TMP_Text clickInfoText;
+    public Slider feverSlider;
+    public TMP_Text feverLabel;
+    public Image feverFill;
+
+    [Header("Panel: Ulepszenia")]
     public Button upgradeClickBtn;
     public Button buyBotBtn;
-    public TMP_Text clickInfoText;
+    public TMP_Text clickUpgradeLevelText;
+    public TMP_Text clickUpgradeInfoText;
+    public TMP_Text botUpgradeLevelText;
+    public TMP_Text botUpgradeInfoText;
+    public Button luckUpgradeBtn;
+    public TMP_Text luckUpgradeLevelText;
+    public TMP_Text luckUpgradeInfoText;
 
-    [Header("Panel: Skrzynki")]
+    [Header("Panel: Skrzynki (siatka po lewej, szczegóły po prawej)")]
+    public RectTransform caseGrid;
     public TMP_Text caseTitleText;
-    public TMP_Text casePriceText;
+    public TMP_Text casePriceText; // informacje: posiadane, cena skrzynki, klucz
+    public TMP_Text caseLockText;
     public Image caseImage;
     public Button openCaseBtn;
-    public Button openCaseKeyBtn;
-    public Button prevCaseBtn;
-    public Button nextCaseBtn;
+    public Button buyCaseBtn;   // przy zablokowanej skrzynce: ODBLOKUJ za kredyty
+    public Button sellCaseBtn;
+    public TMP_Text keysText;   // licznik kluczy na środku sekcji skrzynek
 
     [Header("Okienko dropu")]
     public GameObject rewardPopup;
+    public TMP_Text rewardTitleText;
     public Image rewardImage;
     public Image rewardRarityBar;
     public Outline rewardOutline;
@@ -85,8 +105,18 @@ public class UIManager : MonoBehaviour
     private int currentTab = -1;
     private int currentCaseIndex;
     private DroppedItem lastReward;
+    private readonly List<CaseTile> caseTiles = new List<CaseTile>();
 
-    private double betAmount = 1.0;
+    private class CaseTile
+    {
+        public WeaponCase data;
+        public CanvasGroup group;
+        public Outline outline;
+        public TMP_Text countText;
+        public TMP_Text lockText;
+    }
+
+    private double betAmount = 0.10;
     private int selectedMultiplier = 1;
     private bool isSpinning;
     private double pendingPayout; // wygrana Upgradera ukrywana w HUD do końca animacji koła
@@ -100,6 +130,7 @@ public class UIManager : MonoBehaviour
     private static readonly Color ErrorRed = new Color(0.94f, 0.42f, 0.40f);
     private static readonly Color FeverOrange = new Color(0.91f, 0.54f, 0.17f);
     private static readonly Color FeverRed = new Color(0.88f, 0.29f, 0.23f);
+    private static readonly Color GoldColor = new Color(0.89f, 0.68f, 0.22f);
 
     // ---------------------------------------------------------------- cykl życia
 
@@ -114,11 +145,11 @@ public class UIManager : MonoBehaviour
         Hook(clickAreaBtn, OnClickArea);
         Hook(upgradeClickBtn, () => { if (!economy.BuyClickUpgrade()) ShowToast("Za mało środków na ulepszenie!", ErrorRed); });
         Hook(buyBotBtn, () => { if (!economy.BuyBotUpgrade()) ShowToast("Za mało środków na bota!", ErrorRed); });
+        Hook(luckUpgradeBtn, OnLuckUpgrade);
 
-        Hook(openCaseBtn, () => OnOpenCase(false));
-        Hook(openCaseKeyBtn, () => OnOpenCase(true));
-        Hook(prevCaseBtn, () => ChangeCase(-1));
-        Hook(nextCaseBtn, () => ChangeCase(1));
+        Hook(openCaseBtn, OnOpenCase);
+        Hook(buyCaseBtn, OnBuyCase);
+        Hook(sellCaseBtn, OnSellCase);
 
         Hook(rewardSellBtn, OnRewardSell);
         Hook(rewardKeepBtn, HideReward);
@@ -145,7 +176,17 @@ public class UIManager : MonoBehaviour
 
     void Start()
     {
-        if (inventory != null) inventory.OnInventoryChanged += RefreshInventory;
+        if (inventory != null)
+        {
+            inventory.OnInventoryChanged += RefreshInventory;
+            inventory.OnCasesChanged += HandleCasesChanged;
+        }
+        if (rank != null)
+        {
+            rank.OnXpChanged += RefreshRank;
+            rank.OnRankUp += HandleRankUp;
+        }
+        if (caseOpener != null) caseOpener.OnCaseDropped += HandleCaseDropped;
 
         if (rewardPopup != null) rewardPopup.SetActive(false);
         if (toastText != null) toastText.gameObject.SetActive(false);
@@ -153,7 +194,9 @@ public class UIManager : MonoBehaviour
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
 
         ShowTab(0);
+        BuildCaseGrid();
         RefreshCase();
+        RefreshRank();
         RefreshInventory();
         SelectMultiplier(selectedMultiplier);
         RefreshHud();
@@ -161,7 +204,17 @@ public class UIManager : MonoBehaviour
 
     void OnDestroy()
     {
-        if (inventory != null) inventory.OnInventoryChanged -= RefreshInventory;
+        if (inventory != null)
+        {
+            inventory.OnInventoryChanged -= RefreshInventory;
+            inventory.OnCasesChanged -= HandleCasesChanged;
+        }
+        if (rank != null)
+        {
+            rank.OnXpChanged -= RefreshRank;
+            rank.OnRankUp -= HandleRankUp;
+        }
+        if (caseOpener != null) caseOpener.OnCaseDropped -= HandleCaseDropped;
     }
 
     void Update()
@@ -172,16 +225,17 @@ public class UIManager : MonoBehaviour
         hudTimer = 0.1f;
 
         RefreshHud();
-        RefreshClickerButtons();
-        if (currentTab == 1) RefreshCaseButtons();
-        if (currentTab == 3) RefreshUpgraderInfo();
+        if (currentTab == TabClicker) RefreshClickInfo();
+        if (currentTab == TabUpgrades) RefreshUpgrades();
+        if (currentTab == TabCases) RefreshCaseButtons();
+        if (currentTab == TabMinigames) RefreshUpgraderInfo();
     }
 
     // ---------------------------------------------------------------- zakładki
 
     public void ShowTab(int index)
     {
-        if (isSpinning && index != 3) return; // nie zamykamy Upgradera w trakcie kręcenia
+        if (isSpinning && index != TabMinigames) return; // nie zamykamy Upgradera w trakcie kręcenia
         currentTab = index;
 
         // Widoczny jest tylko panel wybranej zakładki (logika zarabiania działa w EconomyManager niezależnie od UI)
@@ -197,8 +251,10 @@ public class UIManager : MonoBehaviour
             SetSelected(tabButtons[i], i == index);
         }
 
-        if (index == 1) RefreshCase();
-        if (index == 3) RefreshUpgraderInfo();
+        if (index == TabClicker) RefreshClickInfo();
+        if (index == TabUpgrades) RefreshUpgrades();
+        if (index == TabCases) RefreshCase();
+        if (index == TabMinigames) RefreshUpgraderInfo();
     }
 
     // ---------------------------------------------------------------- HUD
@@ -207,8 +263,8 @@ public class UIManager : MonoBehaviour
     {
         if (economy == null) return;
 
-        SetText(creditsText, Money(economy.credits - pendingPayout));
-        SetText(keysText, $"KLUCZE: {economy.premiumKeys}");
+        SetText(creditsText, MoneyBalance(economy.credits - pendingPayout));
+        SetText(keysText, $"KLUCZE: <color=#E4AE39>{economy.premiumKeys}</color>");
 
         if (comboText != null)
         {
@@ -222,13 +278,13 @@ public class UIManager : MonoBehaviour
             if (economy.isFeverActive)
             {
                 feverSlider.value = economy.feverTimer / economy.feverDuration;
-                SetText(feverLabel, $"RUSH B! x5   {economy.feverTimer.ToString("F1", Inv)}s");
+                SetText(feverLabel, $"RUSH B! x{economy.feverMultiplier.ToString("0.#", Inv)}   {economy.feverTimer.ToString("F1", Inv)}s");
                 if (feverFill != null) feverFill.color = FeverRed;
             }
             else
             {
-                feverSlider.value = (float)economy.feverProgress / economy.clicksToTriggerFever;
-                SetText(feverLabel, $"RUSH B   {economy.feverProgress}/{economy.clicksToTriggerFever}");
+                feverSlider.value = economy.feverProgress / economy.clicksToTriggerFever;
+                SetText(feverLabel, $"RUSH B   {Mathf.FloorToInt(economy.feverProgress)}/{economy.clicksToTriggerFever}");
                 if (feverFill != null) feverFill.color = FeverOrange;
             }
         }
@@ -248,18 +304,115 @@ public class UIManager : MonoBehaviour
         }
     }
 
-    private void RefreshClickerButtons()
+    private void RefreshClickInfo()
+    {
+        string bots = $"Boty: {Fine(economy.GetCurrentPassiveIncome())} / s";
+        if (economy.isFeverActive)
+        {
+            // W trakcie Rush B pokazujemy wartość kliku z mnożnikiem — większą i w kolorze paska
+            double feverClick = economy.GetClickValue() * economy.feverMultiplier;
+            SetText(clickInfoText,
+                $"<size=140%><color=#E04A3B>{Fine(feverClick)} / klik</color></size>  " +
+                $"<color=#E89A2C>RUSH B x{economy.feverMultiplier.ToString("0.#", Inv)}</color>     |     {bots}");
+        }
+        else
+        {
+            SetText(clickInfoText, $"{Fine(economy.GetClickValue())} / klik     |     {bots}");
+        }
+    }
+
+    // ---------------------------------------------------------------- panel Ulepszenia
+
+    private void RefreshUpgrades()
     {
         double clickCost = economy.GetClickUpgradeCost();
         double botCost = economy.GetBotUpgradeCost();
+        double clickNow = economy.GetClickValue();
+        double clickNext = economy.baseClickValue * (economy.clickUpgradeLevel + 1);
+        double botNow = economy.GetCurrentPassiveIncome();
+        double botNext = economy.baseBotIncomePerSec * (economy.botLevel + 1);
 
-        SetButtonLabel(upgradeClickBtn, $"ULEPSZ KLIK  (Lv {economy.clickUpgradeLevel})\n<size=80%>{Money(clickCost)}</size>");
-        SetButtonLabel(buyBotBtn, $"KUP BOTA  (Lv {economy.botLevel})\n<size=80%>{Money(botCost)}</size>");
+        SetText(clickUpgradeLevelText, $"Lv {economy.clickUpgradeLevel}");
+        SetText(clickUpgradeInfoText,
+            $"Zarobek za klik: <color=#EDF0F4>{Fine(clickNow)}</color>\n" +
+            $"Po ulepszeniu: <color=#8FD166>{Fine(clickNext)}</color>  (+{Fine(clickNext - clickNow)})");
+        SetText(botUpgradeLevelText, $"Lv {economy.botLevel}");
+        SetText(botUpgradeInfoText,
+            $"Boty zarabiają: <color=#EDF0F4>{Fine(botNow)} / s</color>\n" +
+            $"Po zakupie: <color=#8FD166>{Fine(botNext)} / s</color>  (+{Fine(botNext - botNow)})");
+
+        RefreshLuckUpgrade();
+
+        SetButtonLabel(upgradeClickBtn, $"ULEPSZ KLIK\n<size=80%>{Money(clickCost)}</size>");
+        SetButtonLabel(buyBotBtn, $"KUP BOTA\n<size=80%>{Money(botCost)}</size>");
         if (upgradeClickBtn != null) upgradeClickBtn.interactable = economy.credits >= clickCost;
         if (buyBotBtn != null) buyBotBtn.interactable = economy.credits >= botCost;
+    }
 
-        SetText(clickInfoText,
-            $"{Money(economy.GetClickValue())} / klik     |     Boty: {Money(economy.GetCurrentPassiveIncome())} / s");
+    private void RefreshLuckUpgrade()
+    {
+        if (caseOpener == null) return;
+
+        int level = economy.luckLevel;
+        bool maxed = level >= economy.MaxLuckLevel;
+        bool rankOk = rank == null || rank.CurrentRank >= economy.luckRequiredRank;
+        double cost = economy.GetLuckUpgradeCost();
+        string now = caseOpener.GetBetterThanMilSpecChance(level).ToString("F1", Inv);
+
+        SetText(luckUpgradeLevelText, $"Lv {level}/{economy.MaxLuckLevel}");
+        SetText(luckUpgradeInfoText, maxed
+            ? $"Szansa na drop lepszy\nniż Mil-Spec: <color=#EDF0F4>{now}%</color>"
+            : $"Szansa na drop lepszy niż Mil-Spec:\n<color=#EDF0F4>{now}%</color>  →  " +
+              $"<color=#8FD166>{caseOpener.GetBetterThanMilSpecChance(level + 1).ToString("F1", Inv)}%</color>");
+
+        if (maxed) SetButtonLabel(luckUpgradeBtn, "MAKSYMALNY\n<size=80%>poziom</size>");
+        else if (!rankOk) SetButtonLabel(luckUpgradeBtn, $"WYMAGA RANGI\n<size=80%>{RankManager.GetRankName(economy.luckRequiredRank)}</size>");
+        else SetButtonLabel(luckUpgradeBtn, $"ULEPSZ\n<size=80%>{Money(cost)}</size>");
+
+        if (luckUpgradeBtn != null) luckUpgradeBtn.interactable = !maxed && rankOk && economy.credits >= cost;
+    }
+
+    private void OnLuckUpgrade()
+    {
+        int playerRank = rank != null ? rank.CurrentRank : int.MaxValue;
+        if (economy.TryBuyLuckUpgrade(playerRank, out string error))
+            ShowToast($"Szczęście: poziom {economy.luckLevel}!", GoldColor);
+        else
+            ShowToast(error, ErrorRed);
+    }
+
+    // ---------------------------------------------------------------- ranga
+
+    private void RefreshRank()
+    {
+        if (rank == null) return;
+
+        int r = rank.CurrentRank;
+        SetText(rankNameText, rank.CurrentRankName);
+        if (xpSlider != null) xpSlider.value = rank.GetRankProgress();
+
+        if (r >= rank.MaxRank)
+        {
+            SetText(xpText, $"{rank.xp} XP  (MAX)");
+        }
+        else
+        {
+            int from = rank.GetXpForRank(r);
+            int to = rank.GetXpForRank(r + 1);
+            SetText(xpText, $"{rank.xp - from} / {to - from} XP");
+        }
+    }
+
+    private void HandleRankUp(int newRank, double reward)
+    {
+        int available = 0;
+        if (Cases != null) foreach (WeaponCase c in Cases) if (c.requiredRank == newRank) available++;
+
+        string extra = available > 0 ? $"   |   Skrzynki do odblokowania: {available}" : "";
+        ShowToast($"AWANS: {RankManager.GetRankName(newRank)}!   +{Money(reward)}{extra}", GoldColor, 3.5f);
+        RefreshRank();
+        RefreshCaseTiles();
+        if (currentTab == TabCases) RefreshCase();
     }
 
     // ---------------------------------------------------------------- panel Skrzynki
@@ -278,12 +431,101 @@ public class UIManager : MonoBehaviour
         }
     }
 
-    private void ChangeCase(int delta)
+    private bool IsUnlocked(WeaponCase c) => caseOpener == null || caseOpener.IsUnlocked(c);
+
+    private void SelectCase(int index)
     {
-        List<WeaponCase> cases = Cases;
-        if (cases == null || cases.Count == 0) return;
-        currentCaseIndex = (currentCaseIndex + delta + cases.Count) % cases.Count;
+        currentCaseIndex = index;
         RefreshCase();
+        RefreshCaseTiles();
+    }
+
+    private void HandleCasesChanged()
+    {
+        RefreshCaseTiles();
+        if (currentTab == TabCases) RefreshCase();
+    }
+
+    private void HandleCaseDropped(WeaponCase c)
+    {
+        ShowToast($"DROP!  +1 {c.name}", GoldColor);
+    }
+
+    // Kafelki wszystkich skrzynek (budowane raz; potem odświeżane tylko liczniki i blokady)
+    private void BuildCaseGrid()
+    {
+        if (caseGrid == null || Cases == null) return;
+
+        for (int i = caseGrid.childCount - 1; i >= 0; i--) Destroy(caseGrid.GetChild(i).gameObject);
+        caseTiles.Clear();
+
+        for (int i = 0; i < Cases.Count; i++) caseTiles.Add(CreateCaseTile(Cases[i], i));
+        RefreshCaseTiles();
+    }
+
+    private CaseTile CreateCaseTile(WeaponCase c, int index)
+    {
+        GameObject tileGo = NewUIObject("CaseTile", caseGrid);
+        Image bg = tileGo.AddComponent<Image>();
+        bg.sprite = cardSprite;
+        bg.type = Image.Type.Sliced;
+        bg.color = new Color(0.10f, 0.125f, 0.16f, 1f);
+        Outline outline = tileGo.AddComponent<Outline>();
+        outline.effectDistance = new Vector2(2f, -2f);
+        CanvasGroup group = tileGo.AddComponent<CanvasGroup>();
+        Button button = tileGo.AddComponent<Button>();
+        button.targetGraphic = bg;
+        button.onClick.AddListener(() => SelectCase(index));
+
+        Image icon = NewUIObject("Icon", tileGo.transform).AddComponent<Image>();
+        Stretch(icon.rectTransform, new Vector2(0.1f, 0.30f), new Vector2(0.9f, 0.95f));
+        icon.preserveAspect = true;
+        icon.raycastTarget = false;
+        icon.enabled = false;
+        if (market != null)
+        {
+            market.GetSprite(c.id, c.imageUrl, sprite =>
+            {
+                if (icon == null || sprite == null) return;
+                icon.sprite = sprite;
+                icon.enabled = true;
+            });
+        }
+
+        TMP_Text nameText = CreateText("Name", tileGo.transform, 16, TextAlignmentOptions.Center);
+        Stretch(nameText.rectTransform, new Vector2(0f, 0.02f), new Vector2(1f, 0.30f), new Vector2(6f, 0f), new Vector2(-6f, 0f));
+        nameText.text = c.name.Replace(" Weapon Case", "").Replace(" Case", "");
+        nameText.fontStyle = FontStyles.Bold;
+
+        TMP_Text countText = CreateText("Count", tileGo.transform, 22, TextAlignmentOptions.TopRight);
+        Stretch(countText.rectTransform, new Vector2(0.5f, 0.78f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-10f, -6f));
+        countText.color = GoldColor;
+        countText.fontStyle = FontStyles.Bold;
+
+        TMP_Text lockText = CreateText("Lock", tileGo.transform, 16, TextAlignmentOptions.Center);
+        Stretch(lockText.rectTransform, new Vector2(0f, 0.35f), new Vector2(1f, 0.75f), new Vector2(6f, 0f), new Vector2(-6f, 0f));
+        lockText.fontStyle = FontStyles.Bold;
+
+        return new CaseTile { data = c, group = group, outline = outline, countText = countText, lockText = lockText };
+    }
+
+    private void RefreshCaseTiles()
+    {
+        for (int i = 0; i < caseTiles.Count; i++)
+        {
+            CaseTile tile = caseTiles[i];
+            bool unlocked = IsUnlocked(tile.data);
+            int owned = inventory != null ? inventory.GetCaseCount(tile.data.id) : 0;
+
+            tile.group.alpha = unlocked ? 1f : 0.45f;
+            if (unlocked) tile.lockText.text = "";
+            else if (!caseOpener.MeetsRank(tile.data))
+                tile.lockText.text = $"ZABLOKOWANE\n<size=85%>{RankManager.GetRankName(tile.data.requiredRank)}</size>";
+            else
+                tile.lockText.text = $"<color=#E4AE39>ODBLOKUJ</color>\n<size=85%>{Money(caseOpener.GetUnlockPrice(tile.data))}</size>";
+            tile.countText.text = owned > 0 ? $"x{owned}" : "";
+            tile.outline.effectColor = i == currentCaseIndex ? GoldColor : new Color(0f, 0f, 0f, 0f);
+        }
     }
 
     private void RefreshCase()
@@ -297,13 +539,7 @@ public class UIManager : MonoBehaviour
         }
 
         SetText(caseTitleText, c.name);
-        SetText(casePriceText, $"Cena: {Money(c.unlockCost)}   lub   1 klucz premium");
 
-        bool multipleCases = Cases.Count > 1;
-        if (prevCaseBtn != null) prevCaseBtn.gameObject.SetActive(multipleCases);
-        if (nextCaseBtn != null) nextCaseBtn.gameObject.SetActive(multipleCases);
-
-        // Bez obrazka (brak imageUrl w items_db.json) ukrywamy pusty biały prostokąt
         if (caseImage != null) caseImage.enabled = false;
         if (caseImage != null && market != null && !string.IsNullOrEmpty(c.imageUrl))
         {
@@ -314,6 +550,7 @@ public class UIManager : MonoBehaviour
                 {
                     caseImage.sprite = sprite;
                     caseImage.enabled = true;
+                    caseImage.color = IsUnlocked(CurrentCase) ? Color.white : new Color(1f, 1f, 1f, 0.35f);
                 }
             });
         }
@@ -325,32 +562,86 @@ public class UIManager : MonoBehaviour
     {
         WeaponCase c = CurrentCase;
         if (c == null) return;
-        if (openCaseBtn != null) openCaseBtn.interactable = economy.credits >= c.unlockCost;
-        if (openCaseKeyBtn != null) openCaseKeyBtn.interactable = economy.premiumKeys > 0;
-        SetButtonLabel(openCaseBtn, $"OTWÓRZ  {Money(c.unlockCost)}");
-        SetButtonLabel(openCaseKeyBtn, $"OTWÓRZ KLUCZEM  ({economy.premiumKeys})");
+
+        bool unlocked = IsUnlocked(c);
+        int owned = inventory.GetCaseCount(c.id);
+        bool hasKey = economy.premiumKeys > 0;
+        double unlockPrice = caseOpener.GetUnlockPrice(c);
+        double sellPrice = caseOpener.GetSellPrice(c);
+
+        bool rankOk = caseOpener.MeetsRank(c);
+        if (unlocked) SetText(caseLockText, "");
+        else if (!rankOk) SetText(caseLockText, $"Wymagana ranga: {RankManager.GetRankName(c.requiredRank)}, potem odblokowanie za {Money(unlockPrice)}");
+        else SetText(caseLockText, $"Ranga zdobyta — odblokuj za {Money(unlockPrice)}");
+        SetText(casePriceText,
+            $"Posiadasz: <color=#E4AE39>{owned}</color>     Cena: {Money(c.unlockCost)}     Odkup: {Money(sellPrice)}");
+
+        double buyPrice = unlocked ? c.unlockCost : unlockPrice;
+        if (buyCaseBtn != null) buyCaseBtn.interactable = rankOk && economy.credits >= buyPrice;
+        if (sellCaseBtn != null) sellCaseBtn.interactable = owned > 0;
+        if (openCaseBtn != null) openCaseBtn.interactable = owned > 0 && (hasKey || economy.credits >= economy.keyPrice);
+
+        if (unlocked) SetButtonLabel(buyCaseBtn, $"KUP\n<size=80%>{Money(c.unlockCost)}</size>");
+        else if (rankOk) SetButtonLabel(buyCaseBtn, $"ODBLOKUJ\n<size=80%>{Money(unlockPrice)}</size>");
+        else SetButtonLabel(buyCaseBtn, "ZABLOKOWANE\n<size=80%>ranga</size>");
+        SetButtonLabel(sellCaseBtn, $"SPRZEDAJ\n<size=80%>{Money(sellPrice)}</size>");
+        SetButtonLabel(openCaseBtn, hasKey
+            ? "OTWÓRZ\n<size=80%>użyj klucza</size>"
+            : $"OTWÓRZ\n<size=80%>+ klucz {Money(economy.keyPrice)}</size>");
     }
 
-    private void OnOpenCase(bool useKey)
+    private void OnBuyCase()
     {
         WeaponCase c = CurrentCase;
         if (c == null) return;
 
-        DroppedItem reward = caseOpener.TryOpenCase(c, useKey);
-        if (reward == null)
+        if (!IsUnlocked(c))
         {
-            ShowToast(useKey ? "Brak kluczy premium!" : "Za mało kredytów na tę skrzynkę!", ErrorRed);
+            if (caseOpener.TryUnlockCase(c, out string unlockError))
+                ShowToast($"Odblokowano: {c.name}!", GoldColor, 2.5f);
+            else
+                ShowToast(unlockError, ErrorRed);
             return;
         }
-        ShowReward(reward);
+
+        if (!caseOpener.TryBuyCase(c, out string error)) ShowToast(error, ErrorRed);
     }
 
-    // ---------------------------------------------------------------- okienko dropu
+    private void OnSellCase()
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null) return;
 
-    private void ShowReward(DroppedItem item)
+        if (caseOpener.TrySellCase(c, out double earned, out string error))
+            ShowToast($"Sprzedano skrzynkę za {Money(earned)}", MoneyGreen);
+        else
+            ShowToast(error, ErrorRed);
+    }
+
+    private void OnOpenCase()
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null) return;
+
+        DroppedItem reward = caseOpener.TryOpenCase(c, out string error);
+        if (reward == null)
+        {
+            ShowToast(error, ErrorRed);
+            return;
+        }
+        ShowReward(reward, false);
+    }
+
+    // ---------------------------------------------------------------- okienko dropu / podgląd przedmiotu
+
+    // fromInventory: podgląd przedmiotu klikniętego w ekwipunku (inny tytuł, "ZAMKNIJ" zamiast "ZACHOWAJ")
+    private void ShowReward(DroppedItem item, bool fromInventory)
     {
         lastReward = item;
         Color rarity = GetRarityColor(item.baseSkin.rarity);
+
+        SetText(rewardTitleText, fromInventory ? "PRZEDMIOT" : "NOWY DROP!");
+        SetButtonLabel(rewardKeepBtn, fromInventory ? "ZAMKNIJ" : "ZACHOWAJ");
 
         SetText(rewardNameText, (item.isStatTrak ? "<color=#CF6A32>StatTrak™</color> " : "") + item.baseSkin.name);
         SetText(rewardDetailsText,
@@ -376,7 +667,11 @@ public class UIManager : MonoBehaviour
 
     private void OnRewardSell()
     {
-        if (lastReward != null) inventory.SellItem(lastReward);
+        if (lastReward != null)
+        {
+            inventory.SellItem(lastReward);
+            ShowToast($"Sprzedano za {Money(lastReward.finalPrice)}", MoneyGreen);
+        }
         HideReward();
     }
 
@@ -430,6 +725,9 @@ public class UIManager : MonoBehaviour
         Outline outline = card.AddComponent<Outline>();
         outline.effectColor = new Color(rarity.r, rarity.g, rarity.b, 0.55f);
         outline.effectDistance = new Vector2(1.5f, -1.5f);
+        Button cardBtn = card.AddComponent<Button>(); // kliknięcie kafelka = podgląd jak przy dropie
+        cardBtn.targetGraphic = bg;
+        cardBtn.onClick.AddListener(() => ShowReward(item, true));
 
         Image glow = NewUIObject("Glow", card.transform).AddComponent<Image>();
         Stretch(glow.rectTransform, new Vector2(0f, 0.25f), new Vector2(1f, 1f));
@@ -590,21 +888,21 @@ public class UIManager : MonoBehaviour
 
     // ---------------------------------------------------------------- pomocnicze
 
-    public void ShowToast(string message, Color color)
+    public void ShowToast(string message, Color color, float duration = 1.8f)
     {
-        if (toastText == null) return;
+        if (toastText == null || string.IsNullOrEmpty(message)) return;
         if (toastRoutine != null) StopCoroutine(toastRoutine);
-        toastRoutine = StartCoroutine(ToastRoutine(message, color));
+        toastRoutine = StartCoroutine(ToastRoutine(message, color, duration));
     }
 
-    private IEnumerator ToastRoutine(string message, Color color)
+    private IEnumerator ToastRoutine(string message, Color color, float duration)
     {
         toastText.gameObject.SetActive(true);
         toastText.transform.SetAsLastSibling();
         toastText.text = message;
-        for (float t = 0f; t < 1.8f; t += Time.unscaledDeltaTime)
+        for (float t = 0f; t < duration; t += Time.unscaledDeltaTime)
         {
-            float alpha = t < 1.3f ? 1f : 1f - (t - 1.3f) / 0.5f;
+            float alpha = t < duration - 0.5f ? 1f : 1f - (t - (duration - 0.5f)) / 0.5f;
             toastText.color = new Color(color.r, color.g, color.b, alpha);
             yield return null;
         }
@@ -638,6 +936,19 @@ public class UIManager : MonoBehaviour
     public static string Money(double value)
     {
         return "$" + value.ToString("N2", Inv);
+    }
+
+    // Saldo: 2 miejsca po przecinku, zaokrąglone W DÓŁ — żeby nie pokazywać $3.00, gdy gracz ma $2.996
+    // i nie stać go na coś za $3.00. Faktyczna wartość (double) się nie zmienia, to tylko wyświetlanie.
+    public static string MoneyBalance(double value)
+    {
+        return "$" + (Math.Floor(value * 100.0 + 1e-6) / 100.0).ToString("N2", Inv);
+    }
+
+    // Małe kwoty (zarobek za klik / bota na sekundę) — 3-4 miejsca po przecinku
+    public static string Fine(double value)
+    {
+        return "$" + value.ToString("0.000#", Inv);
     }
 
     // Oficjalna paleta rzadkości CS2

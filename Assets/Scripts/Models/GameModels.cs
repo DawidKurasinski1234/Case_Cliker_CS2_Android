@@ -16,8 +16,9 @@ public class WeaponCase
 {
     public string id;
     public string name;
-    public float unlockCost;
-    public string imageUrl; // opcjonalne — ikona skrzynki z CDN Steama
+    public float unlockCost;   // cena zakupu samej skrzynki (klucz kupuje się osobno — EconomyManager.keyPrice)
+    public int requiredRank;   // indeks rangi (RankManager.RankNames), od której skrzynka jest dostępna
+    public string imageUrl;    // ikona skrzynki z CDN Steama
     public List<WeaponSkin> skins;
 }
 
@@ -38,13 +39,27 @@ public class DroppedItem
     public float finalPrice;
 }
 
+// Posiadane (jeszcze nieotwarte) skrzynki danego typu
+[Serializable]
+public class CaseStack
+{
+    public string caseId;
+    public int count;
+}
+
 [Serializable]
 public class SaveData
 {
+    public int saveVersion;
     public double credits;
     public int premiumKeys;
     public int clickUpgradeLevel;
     public int botLevel;
+    public int luckLevel;
     public List<DroppedItem> inventory = new List<DroppedItem>();
+    public List<CaseStack> ownedCases = new List<CaseStack>();
+    public int xp;
+    public int clicksTowardXp;
+    public List<string> unlockedCases = new List<string>(); // skrzynki odblokowane za kredyty (niezależnie od rangi)
     public string lastSaveTime;
 }

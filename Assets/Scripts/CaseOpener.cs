@@ -4,43 +4,182 @@ using System.Linq;
 using UnityEngine;
 using Random = UnityEngine.Random;
 
+// Model jak w CS2: skrzynki to przedmioty (drop z klikania albo zakup), a otwarcie każdej wymaga klucza
+// (klucz z puli EconomyManager.premiumKeys, a jeśli brak — automatyczny zakup za EconomyManager.keyPrice).
 public class CaseOpener : MonoBehaviour
 {
     public DatabaseManager databaseManager;
     public EconomyManager economyManager;
     public InventoryAndSaveManager inventoryManager;
+    public RankManager rankManager;
+
+    [Header("Dropy skrzynek z klikania")]
+    [Tooltip("Szansa na drop skrzynki przy każdym kliknięciu (1/400 = średnio co 400 kliknięć)")]
+    public float caseDropChancePerClick = 1f / 400f;
+
+    [Header("Ceny")]
+    [Tooltip("Jednorazowe odblokowanie skrzynki (po osiągnięciu wymaganej rangi) = tyle razy cena skrzynki")]
+    public float unlockPriceMultiplier = 10f;
+    [Tooltip("Sprzedaż skrzynki = taka część ceny zakupu")]
+    public float caseSellRatio = 0.5f;
+
+    public event Action<WeaponCase> OnCaseDropped;
+
+    void Start()
+    {
+        if (economyManager != null) economyManager.OnClicked += HandleClick;
+    }
+
+    void OnDestroy()
+    {
+        if (economyManager != null) economyManager.OnClicked -= HandleClick;
+    }
 
 #if UNITY_EDITOR
-    // Skrót testowy — tylko w Edytorze (Spacja = otwórz pierwszą skrzynkę)
+    // Skróty testowe — tylko w Edytorze: Spacja = otwórz pierwszą posiadaną skrzynkę, D = drop skrzynki
     void Update()
     {
-        if (Input.GetKeyDown(KeyCode.Space) && databaseManager != null && databaseManager.loadedDatabase != null
-            && databaseManager.loadedDatabase.cases.Count > 0)
+        if (Input.GetKeyDown(KeyCode.D)) DropRandomCase();
+        if (Input.GetKeyDown(KeyCode.Space) && databaseManager != null && databaseManager.loadedDatabase != null)
         {
-            TryOpenCase(databaseManager.loadedDatabase.cases[0], false);
+            WeaponCase owned = databaseManager.loadedDatabase.cases.FirstOrDefault(c => inventoryManager.GetCaseCount(c.id) > 0);
+            if (owned != null) TryOpenCase(owned, out _);
         }
     }
 #endif
 
-    // Pobiera opłatę (kredyty albo klucz premium), losuje przedmiot i dodaje go do ekwipunku.
-    // Zwraca null, jeśli gracza nie stać.
-    public DroppedItem TryOpenCase(WeaponCase targetCase, bool useKey)
-    {
-        if (targetCase == null || targetCase.skins == null || targetCase.skins.Count == 0) return null;
+    private List<WeaponCase> AllCases =>
+        databaseManager != null && databaseManager.loadedDatabase != null ? databaseManager.loadedDatabase.cases : null;
 
-        bool paid = useKey ? economyManager.SpendKey() : economyManager.SpendCredits(targetCase.unlockCost);
-        if (!paid)
+    private void HandleClick()
+    {
+        if (Random.value < caseDropChancePerClick) DropRandomCase();
+    }
+
+    // Losowa skrzynka spośród odblokowanych na obecnej randze
+    public WeaponCase DropRandomCase()
+    {
+        List<WeaponCase> cases = AllCases;
+        if (cases == null) return null;
+
+        List<WeaponCase> unlocked = cases.Where(IsUnlocked).ToList();
+        if (unlocked.Count == 0) return null;
+
+        WeaponCase dropped = unlocked[Random.Range(0, unlocked.Count)];
+        inventoryManager.AddCase(dropped.id, 1);
+        Debug.Log($"[DROP] Skrzynka z klikania: {dropped.name}");
+        OnCaseDropped?.Invoke(dropped);
+        return dropped;
+    }
+
+    // Skrzynka dostępna = wymagana ranga ORAZ jednorazowy zakup. Skrzynki startowe (ranga 0) są darmowe.
+    public bool IsUnlocked(WeaponCase targetCase)
+    {
+        if (!MeetsRank(targetCase)) return false;
+        if (targetCase.requiredRank <= 0) return true;
+        return inventoryManager != null && inventoryManager.IsCaseUnlockPurchased(targetCase.id);
+    }
+
+    public bool MeetsRank(WeaponCase targetCase)
+    {
+        return targetCase != null && (rankManager == null || rankManager.IsUnlocked(targetCase));
+    }
+
+    public double GetUnlockPrice(WeaponCase targetCase)
+    {
+        return Math.Round(targetCase.unlockCost * unlockPriceMultiplier, 2);
+    }
+
+    public double GetSellPrice(WeaponCase targetCase)
+    {
+        return Math.Round(targetCase.unlockCost * caseSellRatio, 2);
+    }
+
+    public bool TryUnlockCase(WeaponCase targetCase, out string error)
+    {
+        error = null;
+        if (targetCase == null) { error = "Brak skrzynki"; return false; }
+        if (IsUnlocked(targetCase)) return true;
+        if (!MeetsRank(targetCase))
         {
-            Debug.LogWarning(useKey
-                ? "Brak kluczy premium!"
-                : $"Za mało kredytów! Koszt: ${targetCase.unlockCost:F2}, Masz: ${economyManager.credits:F2}");
+            error = $"Najpierw zdobądź rangę: {RankManager.GetRankName(targetCase.requiredRank)}";
+            return false;
+        }
+        if (!economyManager.SpendCredits(GetUnlockPrice(targetCase)))
+        {
+            error = "Za mało kredytów na odblokowanie!";
+            return false;
+        }
+
+        inventoryManager.AddPurchasedUnlock(targetCase.id);
+        Debug.Log($"[ODBLOKOWANIE] {targetCase.name} za ${GetUnlockPrice(targetCase):F2}");
+        return true;
+    }
+
+    public bool TrySellCase(WeaponCase targetCase, out double earned, out string error)
+    {
+        error = null;
+        earned = 0;
+        if (targetCase == null || !inventoryManager.RemoveCase(targetCase.id, 1))
+        {
+            error = "Nie masz tej skrzynki";
+            return false;
+        }
+
+        earned = GetSellPrice(targetCase);
+        economyManager.AddCredits(earned);
+        return true;
+    }
+
+    public bool TryBuyCase(WeaponCase targetCase, out string error)
+    {
+        error = null;
+        if (targetCase == null) { error = "Brak skrzynki"; return false; }
+        if (!IsUnlocked(targetCase))
+        {
+            error = MeetsRank(targetCase)
+                ? "Najpierw odblokuj tę skrzynkę"
+                : $"Wymagana ranga: {RankManager.GetRankName(targetCase.requiredRank)}";
+            return false;
+        }
+        if (!economyManager.SpendCredits(targetCase.unlockCost))
+        {
+            error = "Za mało kredytów na skrzynkę!";
+            return false;
+        }
+
+        inventoryManager.AddCase(targetCase.id, 1);
+        return true;
+    }
+
+    // Zużywa skrzynkę i klucz (albo kupuje klucz za kredyty), losuje przedmiot, dodaje go do ekwipunku i daje XP.
+    // Zwraca null i komunikat w error, jeśli się nie da.
+    public DroppedItem TryOpenCase(WeaponCase targetCase, out string error)
+    {
+        error = null;
+        if (targetCase == null || targetCase.skins == null || targetCase.skins.Count == 0)
+        {
+            error = "Ta skrzynka jest pusta";
+            return null;
+        }
+        if (inventoryManager.GetCaseCount(targetCase.id) <= 0)
+        {
+            error = "Nie masz tej skrzynki — kup ją albo zdobądź z klikania!";
+            return null;
+        }
+        if (!economyManager.SpendKey() && !economyManager.SpendCredits(economyManager.keyPrice))
+        {
+            error = $"Brak klucza i za mało kredytów (klucz: ${economyManager.keyPrice:F2})";
             return null;
         }
 
+        inventoryManager.RemoveCase(targetCase.id, 1);
         DroppedItem reward = OpenCase(targetCase);
         inventoryManager.AddItemToInventory(reward);
+        if (rankManager != null) rankManager.AddXp(rankManager.xpPerCaseOpened);
+
         string stTag = reward.isStatTrak ? "[StatTrak™] " : "";
-        Debug.Log($"OTWARTO! WYLOSOWANO: {stTag}{reward.baseSkin.name} ({reward.wear}) -> Wartość: ${reward.finalPrice:F2}");
+        Debug.Log($"OTWARTO {targetCase.name}: {stTag}{reward.baseSkin.name} ({reward.wear}) -> Wartość: ${reward.finalPrice:F2}");
         return reward;
     }
 
@@ -78,15 +217,32 @@ public class CaseOpener : MonoBehaviour
         };
     }
 
+    // Bazowe szanse CS2 (%) dla Restricted, Classified, Covert, Gold — reszta to Mil-Spec.
+    // Ulepszenie Szczęścia mnoży szanse na wszystko lepsze niż Mil-Spec.
+    private static readonly float[] BaseRareChances = { 15.98f, 3.20f, 0.64f, 0.26f };
+    private static readonly string[] RareNames = { "Restricted", "Classified", "Covert", "Gold" };
+
+    // Szansa (%) na drop lepszy niż Mil-Spec przy danym poziomie Szczęścia — do wyświetlania w UI
+    public float GetBetterThanMilSpecChance(int luckLevel)
+    {
+        float sum = 0f;
+        foreach (float c in BaseRareChances) sum += c;
+        return sum * economyManager.GetLuckMultiplier(luckLevel);
+    }
+
     private string RollRarity()
     {
+        float mult = economyManager != null ? economyManager.GetLuckMultiplier(economyManager.luckLevel) : 1f;
         float roll = Random.Range(0f, 100f);
 
-        if (roll <= 79.92f) return "Mil-Spec";
-        if (roll <= 95.90f) return "Restricted";
-        if (roll <= 99.10f) return "Classified";
-        if (roll <= 99.74f) return "Covert";
-        return "Gold";
+        // Od najrzadszej: Gold, Covert, Classified, Restricted
+        float threshold = 0f;
+        for (int i = BaseRareChances.Length - 1; i >= 0; i--)
+        {
+            threshold += BaseRareChances[i] * mult;
+            if (roll < threshold) return RareNames[i];
+        }
+        return "Mil-Spec";
     }
 
     private string GetWearName(float f)
