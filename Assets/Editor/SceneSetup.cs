@@ -41,6 +41,7 @@ public static class SceneSetup
     private static TMP_FontAsset uiFont;
     private static Sprite tileSprite;
     private static Sprite bgSprite;
+    private static Sprite shadeSprite;
 
     private const string GeneratedFolder = "Assets/UI/Generated";
     private static Sprite roundedSprite;
@@ -61,6 +62,7 @@ public static class SceneSetup
         circleSprite = GenerateSprite("Circle.png", 512, 512, 256, false);
         tileSprite = GenerateGradient("TileGradient.png", TileTop, TileBottom);
         bgSprite = GenerateGradient("BgGradient.png", BgTop, BgBottom);
+        shadeSprite = GenerateGradient("ShadeGradient.png", Color.white, new Color(0.58f, 0.58f, 0.58f, 1f)); // do kafelków w kolorze rzadkości
 
         ConfigurePlayerSettings();
         EnsureBrightFontMaterial();
@@ -131,6 +133,7 @@ public static class SceneSetup
         ui.tradeUp = tradeUp;
         ui.cardSprite = roundedSprite;
         ui.tileSprite = tileSprite;
+        ui.shadeSprite = shadeSprite;
         ui.uiFont = uiFont;
         ui.tabNormalColor = TabColor;
         ui.tabActiveColor = ActiveColor;
@@ -161,6 +164,8 @@ public static class SceneSetup
         BuildShop(pShop, ui);
         BuildRewardPopup(canvas, ui);
         BuildBuyManyPopup(canvas, ui);
+        BuildRoulette(canvas, ui);
+        BuildMultiRewardPopup(canvas, ui);
         BuildToast(canvas, ui);
 
         // Na starcie: tylko Panel_Clicker aktywny (UIManager i tak to wymusza w Start, pokazując jeden panel naraz)
@@ -420,7 +425,10 @@ public static class SceneSetup
 
         ui.buyManyBtn = Btn(panel, "BuyManyBtn", "KUP WIELE", ButtonColor, 24);
         ui.buyManyBtn.GetComponentInChildren<TextMeshProUGUI>().color = GoldColor;
-        SetRect(ui.buyManyBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -235), new Vector2(594, 62));
+        SetRect(ui.buyManyBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 151, -235), new Vector2(292, 62));
+
+        ui.openManyBtn = Btn(panel, "OpenManyBtn", "OTWÓRZ WIELE", GreenColor, 24);
+        SetRect(ui.openManyBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx + 151, -235), new Vector2(292, 62));
 
         // SPRZEDAJ | KUP (albo ODBLOKUJ) | OTWÓRZ
         ui.sellCaseBtn = Btn(panel, "SellCaseBtn", "SPRZEDAJ", DangerColor, 26);
@@ -713,6 +721,78 @@ public static class SceneSetup
 
         ui.buyManyConfirmBtn = Btn(card, "ConfirmBtn", "KUP", GreenColor, 26);
         SetRect(ui.buyManyConfirmBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(190, 30), new Vector2(340, 96));
+
+        popup.gameObject.SetActive(false);
+    }
+
+    // Ruletka otwierania skrzynki: przyciemniony ekran, okno z paskiem kafelków (maska) i złoty znacznik na środku
+    private static void BuildRoulette(Transform canvas, UIManager ui)
+    {
+        Transform popup = Child(canvas, "RoulettePopup");
+        Stretch(popup);
+        Image overlay = Img(popup, new Color(0, 0, 0, 0.75f));
+        overlay.raycastTarget = true;
+        Button skip = Comp<Button>(popup.gameObject); // dotknięcie gdziekolwiek pomija animację
+        skip.transition = Selectable.Transition.None;
+        skip.targetGraphic = overlay;
+        ui.rouletteSkipBtn = skip;
+        popup.SetAsLastSibling();
+        ui.roulettePopup = popup.gameObject;
+
+        ui.rouletteTitleText = Text(popup, "TitleText", "", 36, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.rouletteTitleText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, 210), new Vector2(1400, 60));
+
+        // Stary pojedynczy pasek zastąpiony kontenerem na 1-5 pasków budowanych w runtime
+        Transform oldFrame = popup.Find("Frame");
+        if (oldFrame != null) Object.DestroyImmediate(oldFrame.gameObject);
+
+        SetRect(ui.rouletteTitleText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, 455), new Vector2(1400, 60));
+
+        Transform lanes = Child(popup, "Lanes");
+        SetRect(lanes, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -5), new Vector2(1560, 820));
+        ui.rouletteLanesRoot = (RectTransform)lanes;
+
+        TextMeshProUGUI hint = Text(popup, "HintText", "Dotknij, aby pominąć", 22, TextAlignmentOptions.Center, MutedText, FontStyles.Italic);
+        SetRect(hint.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -475), new Vector2(800, 40));
+
+        popup.gameObject.SetActive(false);
+    }
+
+    // Podsumowanie otwarcia wielu skrzynek: do 5 kart dropów (każda z przyciskiem sprzedaży) + SPRZEDAJ WSZYSTKIE / ZACHOWAJ
+    private static void BuildMultiRewardPopup(Transform canvas, UIManager ui)
+    {
+        Transform popup = Child(canvas, "MultiRewardPopup");
+        Stretch(popup);
+        Img(popup, new Color(0, 0, 0, 0.7f)).raycastTarget = true;
+        popup.SetAsLastSibling();
+        ui.multiRewardPopup = popup.gameObject;
+
+        Transform card = Child(popup, "Card");
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -20), new Vector2(1500, 760));
+        Img(card, SurfaceColor, roundedSprite, true);
+
+        ui.multiRewardTitleText = Text(card, "TitleText", "", 34, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.multiRewardTitleText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -22), new Vector2(1400, 54));
+
+        Transform row = Child(card, "Items");
+        SetRect(row, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 40), new Vector2(1400, 480));
+        HorizontalLayoutGroup hl = Comp<HorizontalLayoutGroup>(row.gameObject);
+        hl.spacing = 20;
+        hl.childAlignment = TextAnchor.MiddleCenter;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = false;
+        hl.childForceExpandHeight = true;
+        ui.multiRewardRow = (RectTransform)row;
+
+        ui.multiRewardTotalText = Text(card, "TotalText", "", 26, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.multiRewardTotalText.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 140), new Vector2(1400, 40));
+
+        ui.multiSellAllBtn = Btn(card, "SellAllBtn", "SPRZEDAJ WSZYSTKIE", DangerColor, 26);
+        SetRect(ui.multiSellAllBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-200, 30), new Vector2(380, 96));
+
+        ui.multiKeepBtn = Btn(card, "KeepBtn", "ZACHOWAJ", GreenColor, 26);
+        SetRect(ui.multiKeepBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(200, 30), new Vector2(380, 96));
 
         popup.gameObject.SetActive(false);
     }

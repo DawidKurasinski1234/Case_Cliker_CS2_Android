@@ -74,6 +74,24 @@ public class UIManager : MonoBehaviour
     public Button buyCaseBtn;   // przy zablokowanej skrzynce: ODBLOKUJ za kredyty
     public Button sellCaseBtn;
     public Button buyManyBtn;
+    public Button openManyBtn;
+    public int maxOpenAtOnce = 5;
+
+    [Header("Podsumowanie otwarcia wielu skrzynek")]
+    public GameObject multiRewardPopup;
+    public TMP_Text multiRewardTitleText;
+    public RectTransform multiRewardRow;  // karty dropów (budowane w runtime)
+    public TMP_Text multiRewardTotalText;
+    public Button multiSellAllBtn;
+    public Button multiKeepBtn;
+
+    [Header("Ruletka otwierania skrzynki (jak w CS2)")]
+    public GameObject roulettePopup;
+    public RectTransform rouletteLanesRoot; // paski ruletki (1 albo do 5 naraz) budowane w runtime
+    public Sprite shadeSprite;              // biały gradient — kafelki w pełnym kolorze rzadkości
+    public TMP_Text rouletteTitleText;
+    public Button rouletteSkipBtn;        // cały ekran — dotknięcie pomija animację
+    public float rouletteDuration = 6f;
 
     [Header("Okienko: kup wiele skrzynek")]
     public GameObject buyManyPopup;
@@ -224,6 +242,10 @@ public class UIManager : MonoBehaviour
             Hook(buyManyQtyButtons[i], () => OnBuyManyQty(op));
         }
         Hook(selectModeBtn, ToggleSelectMode);
+        Hook(rouletteSkipBtn, () => skipRoulette = true);
+        Hook(openManyBtn, OnOpenMany);
+        Hook(multiSellAllBtn, OnMultiSellAll);
+        Hook(multiKeepBtn, CloseMultiReward);
 
         Hook(rewardSellBtn, OnRewardSell);
         Hook(rewardKeepBtn, HideReward);
@@ -272,6 +294,8 @@ public class UIManager : MonoBehaviour
         if (contractBar != null) contractBar.SetActive(false);
         if (collectionsView != null) collectionsView.SetActive(false);
         if (buyManyPopup != null) buyManyPopup.SetActive(false);
+        if (roulettePopup != null) roulettePopup.SetActive(false);
+        if (multiRewardPopup != null) multiRewardPopup.SetActive(false);
         if (shopInfoText != null)
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
 
@@ -710,6 +734,9 @@ public class UIManager : MonoBehaviour
         if (buyCaseBtn != null) buyCaseBtn.interactable = rankOk && economy.credits >= buyPrice;
         if (sellCaseBtn != null) sellCaseBtn.interactable = owned > 0;
         if (buyManyBtn != null) buyManyBtn.interactable = unlocked;
+        int openMany = GetOpenManyCount(c);
+        if (openManyBtn != null) openManyBtn.interactable = openMany >= 2 && !isRolling;
+        SetButtonLabel(openManyBtn, openMany >= 2 ? $"OTWÓRZ WIELE  ×{openMany}" : "OTWÓRZ WIELE");
         if (openCaseBtn != null) openCaseBtn.interactable = owned > 0 && (hasKey || economy.credits >= economy.keyPrice);
 
         if (unlocked) SetButtonLabel(buyCaseBtn, $"KUP\n<size=80%>{Money(c.unlockCost)}</size>");
@@ -752,7 +779,7 @@ public class UIManager : MonoBehaviour
     private void OnOpenCase()
     {
         WeaponCase c = CurrentCase;
-        if (c == null) return;
+        if (c == null || isRolling) return;
 
         DroppedItem reward = caseOpener.TryOpenCase(c, out string error);
         if (reward == null)
@@ -760,7 +787,328 @@ public class UIManager : MonoBehaviour
             ShowToast(error, ErrorRed);
             return;
         }
-        ShowReward(reward, false);
+
+        if (roulettePopup != null && rouletteLanesRoot != null) StartCoroutine(RouletteRoutine(c, new List<DroppedItem> { reward }));
+        else ShowReward(reward, false);
+    }
+
+    // ---------------------------------------------------------------- otwieranie wielu skrzynek
+
+    // Otwiera do maxOpenAtOnce skrzynek naraz (ile masz skrzynek i na ile kluczy / kredytów Cię stać)
+    private void OnOpenMany()
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null || isRolling) return;
+
+        int target = Mathf.Min(maxOpenAtOnce, inventory.GetCaseCount(c.id));
+        List<DroppedItem> rewards = new List<DroppedItem>();
+        string error = null;
+        for (int i = 0; i < target; i++)
+        {
+            DroppedItem reward = caseOpener.TryOpenCase(c, out error);
+            if (reward == null) break;
+            rewards.Add(reward);
+        }
+
+        if (rewards.Count == 0)
+        {
+            ShowToast(error ?? "Nie masz tej skrzynki", ErrorRed);
+            return;
+        }
+        if (rewards.Count < target) ShowToast($"Otwarto tylko {rewards.Count} — {error}", ErrorRed, 2.5f);
+
+        StartCoroutine(RouletteRoutine(c, rewards));
+    }
+
+    private int GetOpenManyCount(WeaponCase c)
+    {
+        int owned = inventory.GetCaseCount(c.id);
+        int affordable = economy.premiumKeys + (int)Math.Floor(economy.credits / economy.keyPrice + 1e-9);
+        return Mathf.Min(maxOpenAtOnce, Mathf.Min(owned, affordable));
+    }
+
+    // ---------------------------------------------------------------- ruletka
+
+    private const float RouletteGap = 8f;
+    private const int RouletteTileCount = 60;
+    private const int RouletteWinnerIndex = 50;
+    private bool isRolling;
+    private bool skipRoulette;
+
+    private class RouletteLane
+    {
+        public RectTransform strip;
+        public Outline winnerOutline;
+        public float endX;
+        public float duration;
+    }
+
+    // Wyniki są już wylosowane (jak w CS2) — paski tylko je "odkrywają": wygrany kafelek stoi na pozycji
+    // RouletteWinnerIndex, reszta to losowe przedmioty z tej skrzynki o tych samych szansach co prawdziwy drop.
+    // 1 skrzynka = jeden duży pasek; kilka = kilka mniejszych pasków jeden pod drugim, zatrzymujących się po kolei.
+    private IEnumerator RouletteRoutine(WeaponCase c, List<DroppedItem> rewards)
+    {
+        isRolling = true;
+        skipRoulette = false;
+
+        for (int i = rouletteLanesRoot.childCount - 1; i >= 0; i--) Destroy(rouletteLanesRoot.GetChild(i).gameObject);
+
+        int n = rewards.Count;
+        bool multi = n > 1;
+        float laneHeight = multi ? 150f : 270f;
+        float tileWidth = multi ? 150f : 200f;
+        const float laneSpacing = 12f;
+        float totalHeight = n * laneHeight + (n - 1) * laneSpacing;
+
+        List<RouletteLane> lanes = new List<RouletteLane>();
+        for (int l = 0; l < n; l++)
+        {
+            float y = totalHeight / 2f - laneHeight / 2f - l * (laneHeight + laneSpacing);
+            lanes.Add(CreateRouletteLane(c, rewards[l], y, laneHeight, tileWidth, rouletteDuration + l * 0.4f));
+        }
+
+        SetText(rouletteTitleText, multi ? $"{c.name}  ×{n}" : c.name);
+        if (rouletteTitleText != null) // tytuł tuż nad paskami (przy jednym pasku nie wisi pod sufitem)
+            rouletteTitleText.rectTransform.anchoredPosition = rouletteLanesRoot.anchoredPosition + new Vector2(0f, totalHeight / 2f + 50f);
+        roulettePopup.SetActive(true);
+        roulettePopup.transform.SetAsLastSibling();
+
+        float longest = lanes[lanes.Count - 1].duration;
+        float startX = -(tileWidth * 0.5f);
+        for (float t = 0f; t < longest && !skipRoulette; t += Time.unscaledDeltaTime)
+        {
+            foreach (RouletteLane lane in lanes)
+            {
+                float p = Mathf.Clamp01(t / lane.duration);
+                float k = 1f - Mathf.Pow(1f - p, 4f); // ease-out: szybki start, długie hamowanie
+                lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);
+            }
+            yield return null;
+        }
+
+        // Podświetlenie wygranych kafelków i krótka pauza przed podsumowaniem
+        foreach (RouletteLane lane in lanes)
+        {
+            lane.strip.anchoredPosition = new Vector2(lane.endX, 0f);
+            lane.winnerOutline.effectColor = Color.white;
+            lane.winnerOutline.effectDistance = new Vector2(4f, -4f);
+        }
+        yield return new WaitForSecondsRealtime(skipRoulette ? 0.15f : 0.8f);
+
+        roulettePopup.SetActive(false);
+        isRolling = false;
+        if (multi) ShowMultiReward(c, rewards);
+        else ShowReward(rewards[0], false);
+    }
+
+    // Jeden pasek: ciemna ramka, maska, pasek kafelków i złoty znacznik na środku
+    private RouletteLane CreateRouletteLane(WeaponCase c, DroppedItem reward, float y, float height, float tileWidth, float duration)
+    {
+        GameObject frame = NewUIObject("Lane", rouletteLanesRoot);
+        RectTransform frameRt = (RectTransform)frame.transform;
+        frameRt.anchorMin = new Vector2(0f, 0.5f);
+        frameRt.anchorMax = new Vector2(1f, 0.5f);
+        frameRt.pivot = new Vector2(0.5f, 0.5f);
+        frameRt.sizeDelta = new Vector2(0f, height);
+        frameRt.anchoredPosition = new Vector2(0f, y);
+        Image frameImg = frame.AddComponent<Image>();
+        frameImg.sprite = cardSprite;
+        frameImg.type = Image.Type.Sliced;
+        frameImg.color = new Color(0.05f, 0.055f, 0.065f, 1f);
+        frameImg.raycastTarget = false;
+
+        GameObject viewport = NewUIObject("Viewport", frame.transform);
+        Stretch((RectTransform)viewport.transform, Vector2.zero, Vector2.one, new Vector2(10f, 10f), new Vector2(-10f, -10f));
+        viewport.AddComponent<RectMask2D>();
+
+        GameObject stripGo = NewUIObject("Strip", viewport.transform);
+        RectTransform strip = (RectTransform)stripGo.transform;
+        strip.anchorMin = strip.anchorMax = new Vector2(0.5f, 0.5f);
+        strip.pivot = new Vector2(0f, 0.5f);
+        strip.sizeDelta = new Vector2(10f, height - 20f);
+        strip.anchoredPosition = new Vector2(-(tileWidth * 0.5f), 0f);
+
+        Outline winnerOutline = null;
+        for (int i = 0; i < RouletteTileCount; i++)
+        {
+            WeaponSkin skin = i == RouletteWinnerIndex ? reward.baseSkin : caseOpener.RollSkin(c);
+            Outline o = CreateRouletteTile(strip, skin, i, tileWidth, height - 20f);
+            if (i == RouletteWinnerIndex) winnerOutline = o;
+        }
+
+        Image marker = NewUIObject("Marker", frame.transform).AddComponent<Image>();
+        marker.rectTransform.anchorMin = marker.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+        marker.rectTransform.sizeDelta = new Vector2(4f, height - 6f);
+        marker.color = GoldColor;
+        marker.raycastTarget = false;
+
+        // Zatrzymanie w losowym miejscu wygranego kafelka
+        float step = tileWidth + RouletteGap;
+        float landingOffset = UnityEngine.Random.Range(-0.42f, 0.42f) * tileWidth;
+        return new RouletteLane
+        {
+            strip = strip,
+            winnerOutline = winnerOutline,
+            endX = -(RouletteWinnerIndex * step + tileWidth * 0.5f + landingOffset),
+            duration = duration
+        };
+    }
+
+    // Kafelek ruletki: cały w kolorze rzadkości (z cieniowaniem od góry do dołu) + ikona.
+    // Noże / rękawice (Gold) ukryte pod złotym kafelkiem "rzadki przedmiot" — jak w CS2.
+    private Outline CreateRouletteTile(RectTransform strip, WeaponSkin skin, int index, float width, float height)
+    {
+        Color rarity = GetRarityColor(skin.rarity);
+        bool rareSpecial = skin.rarity == "Gold";
+
+        GameObject tileGo = NewUIObject("RouletteTile", strip);
+        RectTransform rt = (RectTransform)tileGo.transform;
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 0.5f);
+        rt.pivot = new Vector2(0f, 0.5f);
+        rt.sizeDelta = new Vector2(width, height);
+        rt.anchoredPosition = new Vector2(index * (width + RouletteGap), 0f);
+
+        Image bg = tileGo.AddComponent<Image>();
+        bg.sprite = shadeSprite != null ? shadeSprite : tileSprite;
+        bg.color = rarity;
+        bg.raycastTarget = false;
+        Outline outline = tileGo.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.5f);
+        outline.effectDistance = new Vector2(1f, -1f);
+
+        if (rareSpecial)
+        {
+            TMP_Text label = CreateText("RareLabel", tileGo.transform, height > 200f ? 24 : 18, TextAlignmentOptions.Center);
+            Stretch(label.rectTransform, Vector2.zero, Vector2.one, new Vector2(8f, 0f), new Vector2(-8f, 0f));
+            label.text = "RZADKI\nPRZEDMIOT";
+            label.color = new Color(0.22f, 0.15f, 0.02f);
+            label.fontStyle = FontStyles.Bold;
+        }
+        else
+        {
+            Image icon = NewUIObject("Icon", tileGo.transform).AddComponent<Image>();
+            Stretch(icon.rectTransform, new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f));
+            icon.preserveAspect = true;
+            icon.raycastTarget = false;
+            icon.enabled = false;
+            LoadSkinSprite(skin, icon);
+        }
+        return outline;
+    }
+
+    // ---------------------------------------------------------------- podsumowanie otwarcia wielu skrzynek
+
+    private readonly List<DroppedItem> multiRewards = new List<DroppedItem>();
+    private readonly Dictionary<DroppedItem, Button> multiSellButtons = new Dictionary<DroppedItem, Button>();
+
+    private void ShowMultiReward(WeaponCase c, List<DroppedItem> rewards)
+    {
+        multiRewards.Clear();
+        multiRewards.AddRange(rewards);
+        multiSellButtons.Clear();
+
+        for (int i = multiRewardRow.childCount - 1; i >= 0; i--) Destroy(multiRewardRow.GetChild(i).gameObject);
+        foreach (DroppedItem item in rewards) CreateMultiRewardCard(item);
+
+        SetText(multiRewardTitleText, $"OTWARTO {rewards.Count} × {c.name}");
+        RefreshMultiReward();
+        multiRewardPopup.SetActive(true);
+        multiRewardPopup.transform.SetAsLastSibling();
+    }
+
+    private bool IsUnsold(DroppedItem item) => inventory.playerInventory.Contains(item);
+
+    private void RefreshMultiReward()
+    {
+        List<DroppedItem> unsold = multiRewards.Where(IsUnsold).ToList();
+        double value = unsold.Sum(i => (double)i.finalPrice);
+        double all = multiRewards.Sum(i => (double)i.finalPrice);
+
+        SetText(multiRewardTotalText, $"Łączna wartość dropów: <color=#8FD166>{Money(all)}</color>");
+        if (multiSellAllBtn != null) multiSellAllBtn.interactable = unsold.Count > 0;
+        SetButtonLabel(multiSellAllBtn, unsold.Count > 0
+            ? $"SPRZEDAJ WSZYSTKIE ({unsold.Count})\n<size=80%>{Money(value)}</size>"
+            : "WSZYSTKO SPRZEDANE");
+
+        foreach (KeyValuePair<DroppedItem, Button> pair in multiSellButtons)
+        {
+            bool sold = !IsUnsold(pair.Key);
+            pair.Value.interactable = !sold;
+            SetButtonLabel(pair.Value, sold ? "SPRZEDANO" : $"SPRZEDAJ  {Money(pair.Key.finalPrice)}");
+            CanvasGroup g = pair.Value.transform.parent.GetComponent<CanvasGroup>();
+            if (g != null) g.alpha = sold ? 0.45f : 1f;
+        }
+    }
+
+    private void OnMultiSellAll()
+    {
+        List<DroppedItem> unsold = multiRewards.Where(IsUnsold).ToList();
+        if (unsold.Count == 0) return;
+        double earned = inventory.SellItems(unsold);
+        ShowToast($"Sprzedano {unsold.Count} przedmiotów za {Money(earned)}", MoneyGreen);
+        CloseMultiReward();
+    }
+
+    private void CloseMultiReward()
+    {
+        multiRewards.Clear();
+        multiSellButtons.Clear();
+        if (multiRewardPopup != null) multiRewardPopup.SetActive(false);
+    }
+
+    // Karta dropu w podsumowaniu: kafelek w kolorze rzadkości z ikoną, nazwa, stan, cena, przycisk sprzedaży
+    private void CreateMultiRewardCard(DroppedItem item)
+    {
+        Color rarity = GetRarityColor(item.baseSkin.rarity);
+
+        GameObject card = NewUIObject("RewardCard", multiRewardRow);
+        card.AddComponent<LayoutElement>().preferredWidth = 260f;
+        card.AddComponent<CanvasGroup>();
+
+        Image tile = NewUIObject("Tile", card.transform).AddComponent<Image>();
+        Stretch(tile.rectTransform, new Vector2(0f, 0.42f), Vector2.one);
+        tile.sprite = shadeSprite != null ? shadeSprite : tileSprite;
+        tile.color = rarity;
+        tile.raycastTarget = false;
+
+        Image icon = NewUIObject("Icon", tile.transform).AddComponent<Image>();
+        Stretch(icon.rectTransform, new Vector2(0.05f, 0.05f), new Vector2(0.95f, 0.95f));
+        icon.preserveAspect = true;
+        icon.raycastTarget = false;
+        icon.enabled = false;
+        LoadSkinSprite(item.baseSkin, icon);
+
+        SplitSkinName(item.baseSkin.name, out string weapon, out string skin);
+        TMP_Text nameText = CreateText("Name", card.transform, 19, TextAlignmentOptions.TopLeft);
+        Stretch(nameText.rectTransform, new Vector2(0f, 0.28f), new Vector2(1f, 0.41f), new Vector2(4f, 0f), new Vector2(-4f, 0f));
+        nameText.text = (item.isStatTrak ? "<color=#CF6A32>ST™</color> " : "") + $"<b>{weapon}</b>\n<color=#B8BFC9>{skin}</color>";
+        nameText.textWrappingMode = TextWrappingModes.NoWrap;
+        nameText.overflowMode = TextOverflowModes.Ellipsis;
+
+        TMP_Text info = CreateText("Info", card.transform, 18, TextAlignmentOptions.Left);
+        Stretch(info.rectTransform, new Vector2(0f, 0.19f), new Vector2(1f, 0.27f), new Vector2(4f, 0f), new Vector2(-4f, 0f));
+        info.text = $"{ShortWear(item.wear)}   <color=#8FD166><b>{Money(item.finalPrice)}</b></color>";
+
+        GameObject sellGo = NewUIObject("SellBtn", card.transform);
+        Image sellBg = sellGo.AddComponent<Image>();
+        sellBg.sprite = cardSprite;
+        sellBg.type = Image.Type.Sliced;
+        sellBg.pixelsPerUnitMultiplier = 3f;
+        sellBg.color = new Color(0.52f, 0.22f, 0.21f, 1f);
+        Stretch(sellBg.rectTransform, Vector2.zero, new Vector2(1f, 0.17f));
+        Button sellBtn = sellGo.AddComponent<Button>();
+        sellBtn.targetGraphic = sellBg;
+        TMP_Text sellLabel = CreateText("Text (TMP)", sellGo.transform, 18, TextAlignmentOptions.Center);
+        Stretch(sellLabel.rectTransform, Vector2.zero, Vector2.one);
+        sellLabel.fontStyle = FontStyles.Bold;
+        sellBtn.onClick.AddListener(() =>
+        {
+            if (!IsUnsold(item)) return;
+            inventory.SellItem(item);
+            ShowToast($"Sprzedano za {Money(item.finalPrice)}", MoneyGreen);
+            RefreshMultiReward();
+        });
+        multiSellButtons[item] = sellBtn;
     }
 
     // ---------------------------------------------------------------- okienko dropu / podgląd przedmiotu

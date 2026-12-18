@@ -217,7 +217,9 @@ public class CaseOpener : MonoBehaviour
         return reward;
     }
 
-    public DroppedItem OpenCase(WeaponCase targetCase)
+    // Losowanie skina z danej skrzynki (rzadkość wg szans CS2 + Szczęście). Używane przy otwieraniu
+    // i do wypełnienia paska ruletki (te same szanse co prawdziwy drop).
+    public WeaponSkin RollSkin(WeaponCase targetCase)
     {
         string rolledRarity = RollRarity();
         List<WeaponSkin> matchingSkins = targetCase.skins.Where(s => s.rarity == rolledRarity).ToList();
@@ -227,7 +229,12 @@ public class CaseOpener : MonoBehaviour
             matchingSkins = targetCase.skins;
         }
 
-        WeaponSkin selectedSkin = matchingSkins[Random.Range(0, matchingSkins.Count)];
+        return matchingSkins[Random.Range(0, matchingSkins.Count)];
+    }
+
+    public DroppedItem OpenCase(WeaponCase targetCase)
+    {
+        WeaponSkin selectedSkin = RollSkin(targetCase);
         bool isStatTrak = Random.value <= 0.10f;
 
         float floatVal = Random.Range(0.0001f, 0.9999f);
