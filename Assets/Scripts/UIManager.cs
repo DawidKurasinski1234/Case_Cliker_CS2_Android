@@ -73,6 +73,16 @@ public class UIManager : MonoBehaviour
     public Button openCaseBtn;
     public Button buyCaseBtn;   // przy zablokowanej skrzynce: ODBLOKUJ za kredyty
     public Button sellCaseBtn;
+    public Button buyManyBtn;
+
+    [Header("Okienko: kup wiele skrzynek")]
+    public GameObject buyManyPopup;
+    public TMP_Text buyManyTitleText;
+    public TMP_Text buyManyQtyText;
+    public TMP_Text buyManyTotalText;
+    public Button[] buyManyQtyButtons; // MIN, +1, +5, +10, +50, +100, MAX
+    public Button buyManyConfirmBtn;
+    public Button buyManyCancelBtn;
     public TMP_Text keysText;   // licznik kluczy na środku sekcji skrzynek
 
     [Header("Okienko dropu")]
@@ -92,6 +102,7 @@ public class UIManager : MonoBehaviour
     public TMP_Text inventorySummaryText;
     public Button sellAllBtn;
     public RectTransform inventoryScroll; // zmniejszany w trybie kontraktu (miejsce na pasek kontraktu)
+    public Button selectModeBtn;          // zaznaczanie wielu przedmiotów (SPRZEDAJ WYBRANE od 2 sztuk)
 
     [Header("Kontrakty (w panelu Ekwipunek)")]
     public Button contractBtn;            // włącza / wyłącza tryb kontraktu
@@ -172,6 +183,7 @@ public class UIManager : MonoBehaviour
     private static readonly Color SelectBlue = new Color(0.42f, 0.66f, 0.85f);
     private static readonly Color TileBorder = new Color(1f, 1f, 1f, 0.10f);
     private static readonly Color SubText = new Color(0.72f, 0.75f, 0.79f);
+    private static readonly Color TextColorDefault = new Color(0.92f, 0.93f, 0.94f);
 
     // ---------------------------------------------------------------- cykl życia
 
@@ -203,6 +215,15 @@ public class UIManager : MonoBehaviour
         Hook(openCaseBtn, OnOpenCase);
         Hook(buyCaseBtn, OnBuyCase);
         Hook(sellCaseBtn, OnSellCase);
+        Hook(buyManyBtn, OpenBuyMany);
+        Hook(buyManyConfirmBtn, OnBuyManyConfirm);
+        Hook(buyManyCancelBtn, CloseBuyMany);
+        for (int i = 0; i < buyManyQtyButtons.Length; i++)
+        {
+            int op = i;
+            Hook(buyManyQtyButtons[i], () => OnBuyManyQty(op));
+        }
+        Hook(selectModeBtn, ToggleSelectMode);
 
         Hook(rewardSellBtn, OnRewardSell);
         Hook(rewardKeepBtn, HideReward);
@@ -250,6 +271,7 @@ public class UIManager : MonoBehaviour
         if (toastText != null) toastText.gameObject.SetActive(false);
         if (contractBar != null) contractBar.SetActive(false);
         if (collectionsView != null) collectionsView.SetActive(false);
+        if (buyManyPopup != null) buyManyPopup.SetActive(false);
         if (shopInfoText != null)
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
 
@@ -289,6 +311,7 @@ public class UIManager : MonoBehaviour
         if (currentTab == TabClicker) RefreshClickInfo();
         if (currentTab == TabUpgrades) RefreshUpgrades();
         if (currentTab == TabCases) RefreshCaseButtons();
+        if (buyManyPopup != null && buyManyPopup.activeSelf) RefreshBuyMany();
         if (currentTab == TabMinigames) RefreshUpgraderInfo();
     }
 
@@ -299,6 +322,8 @@ public class UIManager : MonoBehaviour
         if (isSpinning && index != TabMinigames) return; // nie zamykamy Upgradera w trakcie kręcenia
         if (contractMode && index != TabInventory) ToggleContractMode(); // wyjście z zakładki zamyka kontrakt
         if (collectionsMode && index != TabInventory) ToggleCollections(); // ... i kolekcje
+        if (selectMode && index != TabInventory) ToggleSelectMode();      // ... i zaznaczanie
+        if (index != TabCases) CloseBuyMany();
         currentTab = index;
 
         // Widoczny jest tylko panel wybranej zakładki (logika zarabiania działa w EconomyManager niezależnie od UI)
@@ -684,6 +709,7 @@ public class UIManager : MonoBehaviour
         double buyPrice = unlocked ? c.unlockCost : unlockPrice;
         if (buyCaseBtn != null) buyCaseBtn.interactable = rankOk && economy.credits >= buyPrice;
         if (sellCaseBtn != null) sellCaseBtn.interactable = owned > 0;
+        if (buyManyBtn != null) buyManyBtn.interactable = unlocked;
         if (openCaseBtn != null) openCaseBtn.interactable = owned > 0 && (hasKey || economy.credits >= economy.keyPrice);
 
         if (unlocked) SetButtonLabel(buyCaseBtn, $"KUP\n<size=80%>{Money(c.unlockCost)}</size>");
@@ -797,10 +823,11 @@ public class UIManager : MonoBehaviour
             ? $"\nCeny Steam: {market.PricesUpdatedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy", Inv)}"
             : "";
         SetText(inventorySummaryText, $"{count} szt.   |   Wartość: {Money(inventory.GetTotalValue())}{priceDate}");
-        if (sellAllBtn != null) sellAllBtn.interactable = count > 0;
+        RefreshSellButton();
 
         // Z kontraktu wypadają przedmioty, których już nie ma (sprzedane / zużyte)
         contract.RemoveAll(i => !inventory.playerInventory.Contains(i));
+        selection.RemoveAll(i => !inventory.playerInventory.Contains(i));
 
         if (inventoryGrid == null) return;
         for (int i = inventoryGrid.childCount - 1; i >= 0; i--)
@@ -819,6 +846,13 @@ public class UIManager : MonoBehaviour
 
     private void OnInventoryCardClicked(DroppedItem item)
     {
+        if (selectMode)
+        {
+            if (!selection.Remove(item)) selection.Add(item);
+            RefreshContract();
+            return;
+        }
+
         if (!contractMode)
         {
             ShowReward(item, true);
@@ -842,6 +876,119 @@ public class UIManager : MonoBehaviour
         RefreshContract();
     }
 
+    // ---------------------------------------------------------------- zaznaczanie wielu przedmiotów
+
+    private bool selectMode;
+    private readonly List<DroppedItem> selection = new List<DroppedItem>();
+
+    private void ToggleSelectMode()
+    {
+        if (contractMode) ToggleContractMode();
+        if (collectionsMode) ToggleCollections();
+        selectMode = !selectMode;
+        selection.Clear();
+        SetButtonLabel(selectModeBtn, selectMode ? "ANULUJ" : "WYBIERZ");
+        RefreshContract(); // odświeża zaznaczenie kafelków i przycisk sprzedaży
+    }
+
+    // Przycisk w prawym górnym rogu: SPRZEDAJ WSZYSTKO, a w trybie zaznaczania SPRZEDAJ WYBRANE (od 2 sztuk)
+    private void RefreshSellButton()
+    {
+        if (sellAllBtn == null || inventory == null) return;
+
+        if (selectMode)
+        {
+            double value = selection.Sum(i => (double)i.finalPrice);
+            sellAllBtn.interactable = selection.Count >= 2;
+            SetButtonLabel(sellAllBtn, selection.Count >= 2
+                ? $"SPRZEDAJ WYBRANE ({selection.Count})\n<size=80%>{Money(value)}</size>"
+                : "SPRZEDAJ WYBRANE\n<size=75%>zaznacz min. 2</size>");
+            return;
+        }
+
+        SetButtonLabel(sellAllBtn, "SPRZEDAJ WSZYSTKO");
+        sellAllBtn.interactable = !contractMode && !collectionsMode && inventory.playerInventory.Count > 0;
+    }
+
+    // ---------------------------------------------------------------- kup wiele skrzynek
+
+    private int buyManyQty = 1;
+    private static readonly int[] BuyManySteps = { 0, 1, 5, 10, 50, 100, 0 }; // indeks 0 = MIN, 6 = MAX
+
+    private void OpenBuyMany()
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null) return;
+        if (!IsUnlocked(c))
+        {
+            ShowToast("Najpierw odblokuj tę skrzynkę", ErrorRed);
+            return;
+        }
+        buyManyQty = 1;
+        if (buyManyPopup != null)
+        {
+            buyManyPopup.SetActive(true);
+            buyManyPopup.transform.SetAsLastSibling();
+        }
+        RefreshBuyMany();
+    }
+
+    private void CloseBuyMany()
+    {
+        if (buyManyPopup != null && buyManyPopup.activeSelf) buyManyPopup.SetActive(false);
+    }
+
+    private void OnBuyManyQty(int op)
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null) return;
+
+        if (op == 0) buyManyQty = 1;                                                 // MIN
+        else if (op == BuyManySteps.Length - 1) buyManyQty = Mathf.Max(1, caseOpener.GetMaxAffordable(c)); // MAX wg salda
+        else buyManyQty = Mathf.Min(9999, buyManyQty + BuyManySteps[op]);
+        RefreshBuyMany();
+    }
+
+    private void RefreshBuyMany()
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null) return;
+
+        double total = caseOpener.GetBulkPrice(c, buyManyQty);
+        bool affordable = economy.credits >= total;
+        int max = caseOpener.GetMaxAffordable(c);
+
+        SetText(buyManyTitleText, $"KUP WIELE: {c.name}");
+        SetText(buyManyQtyText, $"× {buyManyQty}");
+        if (buyManyTotalText != null)
+        {
+            buyManyTotalText.color = affordable ? TextColorDefault : ErrorRed;
+            SetText(buyManyTotalText, affordable
+                ? $"Razem: <color=#8FD166>{Money(total)}</color>      ({Money(c.unlockCost)} / szt.)"
+                : $"Razem: {Money(total)}  —  ZA MAŁO ŚRODKÓW!\n<size=80%>Saldo: {MoneyBalance(economy.credits)}, stać Cię na {max} szt.</size>");
+        }
+        if (buyManyQtyButtons.Length > 0 && buyManyQtyButtons[buyManyQtyButtons.Length - 1] != null)
+            SetButtonLabel(buyManyQtyButtons[buyManyQtyButtons.Length - 1], $"MAX\n<size=75%>{Mathf.Max(max, 1)}</size>");
+        if (buyManyConfirmBtn != null) buyManyConfirmBtn.interactable = affordable;
+        SetButtonLabel(buyManyConfirmBtn, $"KUP {buyManyQty} SZT.\n<size=80%>{Money(total)}</size>");
+    }
+
+    private void OnBuyManyConfirm()
+    {
+        WeaponCase c = CurrentCase;
+        if (c == null) return;
+        int count = buyManyQty;
+        if (caseOpener.TryBuyCases(c, count, out string error))
+        {
+            ShowToast($"Kupiono {count} × {c.name}", MoneyGreen);
+            CloseBuyMany();
+        }
+        else
+        {
+            ShowToast(error, ErrorRed);
+        }
+    }
+
     // ---------------------------------------------------------------- kolekcje
 
     private class CollectionRow
@@ -858,13 +1005,14 @@ public class UIManager : MonoBehaviour
     private void ToggleCollections()
     {
         if (contractMode) ToggleContractMode();
+        if (selectMode) ToggleSelectMode();
         collectionsMode = !collectionsMode;
 
         if (collectionsView != null) collectionsView.SetActive(collectionsMode);
         if (inventoryScroll != null) inventoryScroll.gameObject.SetActive(!collectionsMode);
         SetButtonLabel(collectionsBtn, collectionsMode ? "ZAMKNIJ KOLEKCJE" : "KOLEKCJE");
         if (contractBtn != null) contractBtn.interactable = !collectionsMode;
-        if (sellAllBtn != null) sellAllBtn.interactable = !collectionsMode && inventory.playerInventory.Count > 0;
+        RefreshSellButton();
 
         if (!collectionsMode) return;
         if (collectionRows.Count == 0) BuildCollectionList();
@@ -1031,6 +1179,7 @@ public class UIManager : MonoBehaviour
     {
         if (tradeUp == null) return;
         if (collectionsMode) ToggleCollections();
+        if (selectMode) ToggleSelectMode();
         contractMode = !contractMode;
         contract.Clear();
 
@@ -1042,13 +1191,13 @@ public class UIManager : MonoBehaviour
 
     private void RefreshContract()
     {
-        if (sellAllBtn != null) sellAllBtn.interactable = !contractMode && !collectionsMode && inventory != null && inventory.playerInventory.Count > 0;
+        RefreshSellButton();
 
         // Kafelki w trybie kontraktu: widać tylko zaznaczone (niebieska ramka) i te, które da się jeszcze dodać —
         // niepasujące (inna rzadkość, StatTrak / zwykłe, noże) są ukryte. GridLayoutGroup pomija ukryte kafelki.
         foreach (InventoryCard card in inventoryCards)
         {
-            bool selected = contractMode && contract.Contains(card.item);
+            bool selected = (contractMode && contract.Contains(card.item)) || (selectMode && selection.Contains(card.item));
             bool usable = !contractMode || selected || string.IsNullOrEmpty(tradeUp.WhyCannotAdd(contract, card.item));
             if (card.group.gameObject.activeSelf != usable) card.group.gameObject.SetActive(usable);
             card.outline.effectColor = selected ? SelectBlue : TileBorder;
@@ -1178,6 +1327,16 @@ public class UIManager : MonoBehaviour
 
     private void OnSellAll()
     {
+        if (selectMode)
+        {
+            if (selection.Count < 2) return;
+            int sold = selection.Count;
+            double earned = inventory.SellItems(new List<DroppedItem>(selection));
+            ShowToast($"Sprzedano {sold} przedmiotów za {Money(earned)}", MoneyGreen);
+            ToggleSelectMode(); // po sprzedaży wychodzimy z zaznaczania
+            return;
+        }
+
         double total = inventory.GetTotalValue();
         inventory.SellAll();
         ShowToast($"Sprzedano wszystko za {Money(total)}", MoneyGreen);

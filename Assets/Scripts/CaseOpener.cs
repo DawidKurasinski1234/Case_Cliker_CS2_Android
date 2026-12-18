@@ -131,6 +131,40 @@ public class CaseOpener : MonoBehaviour
         return true;
     }
 
+    // Zakup wielu skrzynek naraz (KUP WIELE)
+    public bool TryBuyCases(WeaponCase targetCase, int count, out string error)
+    {
+        error = null;
+        if (targetCase == null || count <= 0) { error = "Brak skrzynki"; return false; }
+        if (!IsUnlocked(targetCase))
+        {
+            error = MeetsRank(targetCase) ? "Najpierw odblokuj tę skrzynkę" : $"Wymagana ranga: {RankManager.GetRankName(targetCase.requiredRank)}";
+            return false;
+        }
+        if (!economyManager.SpendCredits(GetBulkPrice(targetCase, count)))
+        {
+            error = "Za mało środków!";
+            return false;
+        }
+
+        inventoryManager.AddCase(targetCase.id, count);
+        return true;
+    }
+
+    public double GetBulkPrice(WeaponCase targetCase, int count)
+    {
+        return Math.Round((double)targetCase.unlockCost * count, 2);
+    }
+
+    // Ile skrzynek gracza stać (do przycisku MAX)
+    public int GetMaxAffordable(WeaponCase targetCase)
+    {
+        if (targetCase == null || targetCase.unlockCost <= 0f) return 0;
+        int n = (int)Math.Min(9999, Math.Floor(economyManager.credits / targetCase.unlockCost + 1e-9));
+        while (n > 0 && GetBulkPrice(targetCase, n) > economyManager.credits) n--; // zaokrąglenie ceny w górę
+        return n;
+    }
+
     public bool TryBuyCase(WeaponCase targetCase, out string error)
     {
         error = null;

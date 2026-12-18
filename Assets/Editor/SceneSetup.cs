@@ -160,6 +160,7 @@ public static class SceneSetup
         BuildMinigames(pMinigames, ui);
         BuildShop(pShop, ui);
         BuildRewardPopup(canvas, ui);
+        BuildBuyManyPopup(canvas, ui);
         BuildToast(canvas, ui);
 
         // Na starcie: tylko Panel_Clicker aktywny (UIManager i tak to wymusza w Start, pokazując jeden panel naraz)
@@ -415,7 +416,11 @@ public static class SceneSetup
         SetRect(ui.caseLockText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -110), new Vector2(600, 44));
 
         ui.casePriceText = Text(panel, "CasePriceText", "", 26, TextAlignmentOptions.Center, MutedText);
-        SetRect(ui.casePriceText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -185), new Vector2(600, 90));
+        SetRect(ui.casePriceText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -165), new Vector2(600, 50));
+
+        ui.buyManyBtn = Btn(panel, "BuyManyBtn", "KUP WIELE", ButtonColor, 24);
+        ui.buyManyBtn.GetComponentInChildren<TextMeshProUGUI>().color = GoldColor;
+        SetRect(ui.buyManyBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -235), new Vector2(594, 62));
 
         // SPRZEDAJ | KUP (albo ODBLOKUJ) | OTWÓRZ
         ui.sellCaseBtn = Btn(panel, "SellCaseBtn", "SPRZEDAJ", DangerColor, 26);
@@ -435,15 +440,22 @@ public static class SceneSetup
 
         ui.sellAllBtn = Btn(panel, "SellAllBtn", "SPRZEDAJ WSZYSTKO", DangerColor, 26);
         SetRect(ui.sellAllBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-40, -28), new Vector2(300, 76));
+        ui.sellAllBtn.GetComponentInChildren<TextMeshProUGUI>().fontSize = 24;
+
+        // Rząd przycisków od prawej: SPRZEDAJ WSZYSTKO/WYBRANE | WYBIERZ | KONTRAKT | KOLEKCJE
+        ui.selectModeBtn = Btn(panel, "SelectModeBtn", "WYBIERZ", ButtonColor, 24);
+        SetRect(ui.selectModeBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-356, -28), new Vector2(200, 76));
 
         ui.contractBtn = Btn(panel, "ContractBtn", "KONTRAKT", ActiveColor, 24);
-        SetRect(ui.contractBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-360, -28), new Vector2(270, 76));
+        SetRect(ui.contractBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-572, -28), new Vector2(250, 76));
 
         ui.collectionsBtn = Btn(panel, "CollectionsBtn", "KOLEKCJE", ActiveColor, 24);
-        SetRect(ui.collectionsBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-650, -28), new Vector2(270, 76));
+        SetRect(ui.collectionsBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-838, -28), new Vector2(250, 76));
 
-        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 22, TextAlignmentOptions.Right, MutedText);
-        SetRect(ui.inventorySummaryText.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-940, -28), new Vector2(420, 76));
+        // Podsumowanie pod tytułem (po prawej nie ma już miejsca)
+        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 22, TextAlignmentOptions.Left, MutedText);
+        SetRect(ui.inventorySummaryText.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(42, -90), new Vector2(560, 34));
+        ui.inventorySummaryText.textWrappingMode = TextWrappingModes.NoWrap;
 
         Transform scroll = Child(panel, "InventoryScroll");
         SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -658,6 +670,49 @@ public static class SceneSetup
         SetRect(bar, Vector2.zero, new Vector2(1, 0), new Vector2(0.5f, 0), Vector2.zero, new Vector2(0, 12));
         ui.rewardRarityBar = Img(bar, GoldColor);
         ui.rewardRarityBar.raycastTarget = false;
+
+        popup.gameObject.SetActive(false);
+    }
+
+    // Okienko "KUP WIELE": ilość (MIN, +1, +5, +10, +50, +100, MAX), suma, komunikat o braku środków
+    private static void BuildBuyManyPopup(Transform canvas, UIManager ui)
+    {
+        Transform popup = Child(canvas, "BuyManyPopup");
+        Stretch(popup);
+        Img(popup, new Color(0, 0, 0, 0.6f)).raycastTarget = true; // przyciemnienie, blokuje kliknięcia pod spodem
+        popup.SetAsLastSibling();
+        ui.buyManyPopup = popup.gameObject;
+
+        Transform card = Child(popup, "Card");
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -40), new Vector2(820, 520));
+        Img(card, SurfaceColor, roundedSprite, true);
+
+        ui.buyManyTitleText = Text(card, "TitleText", "KUP WIELE", 30, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.buyManyTitleText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24), new Vector2(760, 50));
+
+        ui.buyManyQtyText = Text(card, "QtyText", "× 1", 72, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.buyManyQtyText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -80), new Vector2(760, 90));
+
+        string[] names = { "QtyMinBtn", "QtyPlus1Btn", "QtyPlus5Btn", "QtyPlus10Btn", "QtyPlus50Btn", "QtyPlus100Btn", "QtyMaxBtn" };
+        string[] labels = { "MIN", "+1", "+5", "+10", "+50", "+100", "MAX" };
+        ui.buyManyQtyButtons = new Button[names.Length];
+        const float w = 100, gap = 10;
+        float startX = -(names.Length * w + (names.Length - 1) * gap) / 2f + w / 2f;
+        for (int i = 0; i < names.Length; i++)
+        {
+            Button b = Btn(card, names[i], labels[i], ButtonColor, 26);
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(startX + i * (w + gap), 20), new Vector2(w, 76));
+            ui.buyManyQtyButtons[i] = b;
+        }
+
+        ui.buyManyTotalText = Text(card, "TotalText", "", 26, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.buyManyTotalText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -75), new Vector2(760, 80));
+
+        ui.buyManyCancelBtn = Btn(card, "CancelBtn", "ANULUJ", ButtonColor, 26);
+        SetRect(ui.buyManyCancelBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-190, 30), new Vector2(340, 96));
+
+        ui.buyManyConfirmBtn = Btn(card, "ConfirmBtn", "KUP", GreenColor, 26);
+        SetRect(ui.buyManyConfirmBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(190, 30), new Vector2(340, 96));
 
         popup.gameObject.SetActive(false);
     }

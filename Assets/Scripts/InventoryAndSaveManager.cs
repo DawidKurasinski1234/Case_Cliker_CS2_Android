@@ -102,6 +102,23 @@ public class InventoryAndSaveManager : MonoBehaviour
         OnInventoryChanged?.Invoke();
     }
 
+    // Sprzedaż wybranych przedmiotów naraz — zwraca łączną kwotę
+    public double SellItems(List<DroppedItem> items)
+    {
+        double total = 0;
+        foreach (DroppedItem item in items)
+        {
+            if (playerInventory.Remove(item)) total += item.finalPrice;
+        }
+        if (total <= 0) return 0;
+        total = Math.Round(total, 2);
+        economyManager.AddCredits(total);
+        SaveGame();
+        OnInventoryChanged?.Invoke();
+        Debug.Log($"SPRZEDANO {items.Count} przedmiotów za +${total:F2}");
+        return total;
+    }
+
     public void SellAll()
     {
         if (playerInventory.Count == 0) return;
