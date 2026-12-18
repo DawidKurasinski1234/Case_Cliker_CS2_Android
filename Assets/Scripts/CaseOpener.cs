@@ -203,6 +203,7 @@ public class CaseOpener : MonoBehaviour
         {
             uniqueId = Guid.NewGuid().ToString(),
             baseSkin = selectedSkin,
+            caseId = targetCase.id,
             isStatTrak = isStatTrak,
             wear = wearName,
             floatValue = floatVal,
@@ -249,7 +250,7 @@ public class CaseOpener : MonoBehaviour
         return "Mil-Spec";
     }
 
-    private string GetWearName(float f)
+    public static string GetWearName(float f)
     {
         if (f < 0.07f) return "Factory New";
         if (f < 0.15f) return "Minimal Wear";

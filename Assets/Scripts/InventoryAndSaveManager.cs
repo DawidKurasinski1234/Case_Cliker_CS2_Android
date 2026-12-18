@@ -12,6 +12,13 @@ public class InventoryAndSaveManager : MonoBehaviour
     public List<CaseStack> ownedCases = new List<CaseStack>();
     public List<string> purchasedCaseUnlocks = new List<string>(); // jednorazowe odblokowania skrzynek za kredyty
 
+    [Header("Kolekcje")]
+    [Tooltip("Nagroda za skompletowanie kolekcji: tyle skrzynek z tej kolekcji (bez kluczy)")]
+    public int collectionRewardCases = 50;
+    public List<string> claimedCollections = new List<string>();
+    private HashSet<string> collectedSkins = new HashSet<string>(); // skiny kiedykolwiek zdobyte (nie znikają po sprzedaży)
+    public event Action OnCollectionsChanged;
+
     // Zmiana wersji = zapis ze starą ekonomią zostaje zignorowany (nowa gra). 2: skrzynka + klucz, rangi, nowy balans.
     public const int CurrentSaveVersion = 2;
 
@@ -64,6 +71,7 @@ public class InventoryAndSaveManager : MonoBehaviour
     public void AddItemToInventory(DroppedItem newItem)
     {
         playerInventory.Add(newItem);
+        if (newItem.baseSkin != null && collectedSkins.Add(newItem.baseSkin.name)) OnCollectionsChanged?.Invoke();
         SaveGame();
         OnInventoryChanged?.Invoke();
         Debug.Log($"Dodano do ekwipunku: {newItem.baseSkin.name}. Łącznie przedmiotów: {playerInventory.Count}");
@@ -79,6 +87,19 @@ public class InventoryAndSaveManager : MonoBehaviour
             OnInventoryChanged?.Invoke();
             Debug.Log($"SPRZEDANO: {itemToSell.baseSkin.name} za +${itemToSell.finalPrice:F2} | Portfel: ${economyManager.credits:F2} | Zostało skinów: {playerInventory.Count}");
         }
+    }
+
+    // Usunięcie kilku przedmiotów naraz (np. wkład kontraktu) — jeden zapis zamiast wielu
+    public void RemoveItems(List<DroppedItem> items)
+    {
+        int removed = 0;
+        foreach (DroppedItem item in items)
+        {
+            if (playerInventory.Remove(item)) removed++;
+        }
+        if (removed == 0) return;
+        SaveGame();
+        OnInventoryChanged?.Invoke();
     }
 
     public void SellAll()
@@ -133,6 +154,47 @@ public class InventoryAndSaveManager : MonoBehaviour
         OnCasesChanged?.Invoke();
     }
 
+    // ---------------------------------------------------------------- kolekcje
+    // Kolekcja = skrzynka. Do kompletu liczą się jej zwykłe skiny (bez noży / rękawic — Gold).
+
+    public static List<WeaponSkin> GetCollectionSkins(WeaponCase c)
+    {
+        return c.skins.FindAll(s => s.rarity != "Gold");
+    }
+
+    public bool IsSkinCollected(string skinName)
+    {
+        return collectedSkins.Contains(skinName);
+    }
+
+    public int GetCollectedCount(WeaponCase c)
+    {
+        int count = 0;
+        foreach (WeaponSkin s in GetCollectionSkins(c)) if (collectedSkins.Contains(s.name)) count++;
+        return count;
+    }
+
+    public bool IsCollectionComplete(WeaponCase c)
+    {
+        List<WeaponSkin> skins = GetCollectionSkins(c);
+        return skins.Count > 0 && GetCollectedCount(c) == skins.Count;
+    }
+
+    public bool IsCollectionClaimed(WeaponCase c)
+    {
+        return claimedCollections.Contains(c.id);
+    }
+
+    public bool TryClaimCollection(WeaponCase c)
+    {
+        if (c == null || !IsCollectionComplete(c) || IsCollectionClaimed(c)) return false;
+        claimedCollections.Add(c.id);
+        AddCase(c.id, collectionRewardCases);
+        SaveGame();
+        OnCollectionsChanged?.Invoke();
+        return true;
+    }
+
     public int GetTotalCaseCount()
     {
         int total = 0;
@@ -160,6 +222,8 @@ public class InventoryAndSaveManager : MonoBehaviour
             inventory = playerInventory,
             ownedCases = ownedCases,
             unlockedCases = purchasedCaseUnlocks,
+            collectedSkins = new List<string>(collectedSkins),
+            claimedCollections = claimedCollections,
             xp = rankManager != null ? rankManager.xp : 0,
             clicksTowardXp = rankManager != null ? rankManager.clicksTowardXp : 0,
             lastSaveTime = DateTime.UtcNow.ToBinary().ToString()
@@ -191,6 +255,13 @@ public class InventoryAndSaveManager : MonoBehaviour
             playerInventory = data.inventory ?? new List<DroppedItem>();
             ownedCases = data.ownedCases ?? new List<CaseStack>();
             purchasedCaseUnlocks = data.unlockedCases ?? new List<string>();
+            collectedSkins = new HashSet<string>(data.collectedSkins ?? new List<string>());
+            claimedCollections = data.claimedCollections ?? new List<string>();
+            // Zapisy sprzed kolekcji: przedmioty w ekwipunku liczą się jako zdobyte
+            foreach (DroppedItem item in playerInventory)
+            {
+                if (item.baseSkin != null) collectedSkins.Add(item.baseSkin.name);
+            }
             if (rankManager != null) rankManager.SetState(data.xp, data.clicksTowardXp);
             RelinkSkinsWithDatabase();
 
@@ -214,6 +285,7 @@ public class InventoryAndSaveManager : MonoBehaviour
             Debug.Log($"Wczytano zapis gry! Portfel: ${economyManager.credits:F2}, Ekwipunek: {playerInventory.Count} szt.");
             OnInventoryChanged?.Invoke();
             OnCasesChanged?.Invoke();
+            OnCollectionsChanged?.Invoke();
         }
         else
         {
@@ -227,6 +299,8 @@ public class InventoryAndSaveManager : MonoBehaviour
         playerInventory = new List<DroppedItem>();
         ownedCases = new List<CaseStack>();
         purchasedCaseUnlocks = new List<string>();
+        collectedSkins = new HashSet<string>();
+        claimedCollections = new List<string>();
         if (rankManager != null) rankManager.SetState(0, 0);
 
         if (databaseManager != null && databaseManager.loadedDatabase != null && databaseManager.loadedDatabase.cases.Count > 0)

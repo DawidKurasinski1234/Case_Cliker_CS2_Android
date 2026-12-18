@@ -83,6 +83,7 @@ public static class SceneSetup
         SteamMarketManager market = Comp<SteamMarketManager>(managerGo);
         UpgraderManager upgrader = Comp<UpgraderManager>(managerGo);
         RankManager rank = Comp<RankManager>(managerGo);
+        TradeUpManager tradeUp = Comp<TradeUpManager>(managerGo);
 
         // Balans ekonomii żyje w kodzie (EconomyManager) — scena trzymała stare wartości z Inspektora, więc je resetujemy
         ResetToScriptDefaults(economy);
@@ -97,6 +98,9 @@ public static class SceneSetup
         upgrader.economyManager = economy;
         rank.economyManager = economy;
         economy.rankManager = rank;
+        tradeUp.databaseManager = database;
+        tradeUp.inventoryManager = inventory;
+        tradeUp.rankManager = rank;
         caseOpener.rankManager = rank;
         inventory.rankManager = rank;
 
@@ -124,6 +128,7 @@ public static class SceneSetup
         ui.market = market;
         ui.upgrader = upgrader;
         ui.rank = rank;
+        ui.tradeUp = tradeUp;
         ui.cardSprite = roundedSprite;
         ui.tileSprite = tileSprite;
         ui.uiFont = uiFont;
@@ -429,10 +434,16 @@ public static class SceneSetup
         Header(panel, "EKWIPUNEK");
 
         ui.sellAllBtn = Btn(panel, "SellAllBtn", "SPRZEDAJ WSZYSTKO", DangerColor, 26);
-        SetRect(ui.sellAllBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-40, -28), new Vector2(320, 76));
+        SetRect(ui.sellAllBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-40, -28), new Vector2(300, 76));
 
-        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 30, TextAlignmentOptions.Right, MutedText);
-        SetRect(ui.inventorySummaryText.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-390, -36), new Vector2(700, 60));
+        ui.contractBtn = Btn(panel, "ContractBtn", "KONTRAKT", ActiveColor, 24);
+        SetRect(ui.contractBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-360, -28), new Vector2(270, 76));
+
+        ui.collectionsBtn = Btn(panel, "CollectionsBtn", "KOLEKCJE", ActiveColor, 24);
+        SetRect(ui.collectionsBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-650, -28), new Vector2(270, 76));
+
+        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 22, TextAlignmentOptions.Right, MutedText);
+        SetRect(ui.inventorySummaryText.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-940, -28), new Vector2(420, 76));
 
         Transform scroll = Child(panel, "InventoryScroll");
         SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -440,6 +451,56 @@ public static class SceneSetup
         scrollRt.offsetMin = new Vector2(40, 30);
         scrollRt.offsetMax = new Vector2(-40, -130);
         ui.inventoryGrid = ScrollGrid(scroll, new Vector2(236, 250), new Vector2(18, 20));
+        ui.inventoryScroll = scrollRt;
+
+        // ---- pasek kontraktu (widoczny tylko w trybie kontraktu; siatka ekwipunku zjeżdża wtedy niżej)
+        Transform bar = Child(panel, "ContractBar");
+        SetRect(bar, new Vector2(0, 1), Vector2.one, new Vector2(0.5f, 1), new Vector2(0, -120), new Vector2(-80, 286));
+        Img(bar, SurfaceColor, roundedSprite, true).raycastTarget = true;
+        ui.contractBar = bar.gameObject;
+
+        Transform slots = Child(bar, "ContractSlots");
+        SetRect(slots, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -18), new Vector2(1180, 112));
+        HorizontalLayoutGroup hl = Comp<HorizontalLayoutGroup>(slots.gameObject);
+        hl.spacing = 8;
+        hl.childAlignment = TextAnchor.MiddleLeft;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = false;
+        hl.childForceExpandHeight = true;
+        ui.contractSlots = (RectTransform)slots; // sloty mają stałą szerokość (LayoutElement ustawiany w UIManager)
+
+        ui.signContractBtn = Btn(bar, "SignContractBtn", "PODPISZ KONTRAKT", GreenColor, 28);
+        SetRect(ui.signContractBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-20, -18), new Vector2(300, 112));
+
+        ui.contractInfoText = Text(bar, "ContractInfoText", "", 23, TextAlignmentOptions.TopLeft, TextColor);
+        SetRect(ui.contractInfoText.transform, Vector2.zero, new Vector2(1, 0), new Vector2(0.5f, 0), new Vector2(0, 14), new Vector2(-40, 130));
+        bar.gameObject.SetActive(false);
+
+        // ---- widok kolekcji (zamiast siatki ekwipunku): lista kolekcji po lewej, przedmioty wybranej po prawej
+        Transform view = Child(panel, "CollectionsView");
+        Offsets(view, Vector2.zero, Vector2.one, new Vector2(40, 30), new Vector2(-40, -120));
+        ui.collectionsView = view.gameObject;
+
+        Transform listScroll = Child(view, "CollectionListScroll");
+        Offsets(listScroll, Vector2.zero, new Vector2(0, 1), Vector2.zero, new Vector2(460, 0));
+        ui.collectionList = ScrollGrid(listScroll, new Vector2(444, 62), new Vector2(0, 8));
+
+        ui.collectionTitleText = Text(view, "CollectionTitleText", "", 34, TextAlignmentOptions.Left, TextColor, FontStyles.Bold);
+        Offsets(ui.collectionTitleText.transform, new Vector2(0, 1), Vector2.one, new Vector2(490, -50), new Vector2(-340, 0));
+        ui.collectionTitleText.textWrappingMode = TextWrappingModes.NoWrap;
+        ui.collectionTitleText.overflowMode = TextOverflowModes.Ellipsis;
+
+        ui.collectionProgressText = Text(view, "CollectionProgressText", "", 22, TextAlignmentOptions.Left, MutedText);
+        Offsets(ui.collectionProgressText.transform, new Vector2(0, 1), Vector2.one, new Vector2(490, -96), new Vector2(-340, -52));
+
+        ui.claimCollectionBtn = Btn(view, "ClaimCollectionBtn", "ODBIERZ", GreenColor, 24);
+        SetRect(ui.claimCollectionBtn.transform, Vector2.one, Vector2.one, Vector2.one, Vector2.zero, new Vector2(320, 90));
+
+        Transform itemsScroll = Child(view, "CollectionItemsScroll");
+        Offsets(itemsScroll, Vector2.zero, Vector2.one, new Vector2(490, 0), new Vector2(0, -110));
+        ui.collectionGrid = ScrollGrid(itemsScroll, new Vector2(196, 236), new Vector2(14, 16));
+        view.gameObject.SetActive(false);
     }
 
     private static void BuildMinigames(Transform panel, UIManager ui)
@@ -918,6 +979,18 @@ public static class SceneSetup
         textRt.offsetMin = new Vector2(8, 4);
         textRt.offsetMax = new Vector2(-8, -4);
         return b;
+    }
+
+    // Zakotwiczenie + marginesy (offsetMin = lewy dolny, offsetMax = prawy górny)
+    private static void Offsets(Transform t, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+    {
+        RectTransform rt = (RectTransform)t;
+        rt.anchorMin = anchorMin;
+        rt.anchorMax = anchorMax;
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.offsetMin = offsetMin;
+        rt.offsetMax = offsetMax;
+        rt.localScale = Vector3.one;
     }
 
     private static void Stretch(Transform t)

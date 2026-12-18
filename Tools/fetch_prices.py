@@ -6,7 +6,8 @@ Można też ręcznie:
     python Tools/fetch_prices.py --db Assets/Resources/items_db.json --prev prev.json --out prices.json
 
 Steam ogranicza priceoverview do ok. 20 zapytań na minutę, więc:
-  - jedno zapytanie co --delay sekund (domyślnie 3.2 s), przy HTTP 429 długie odczekanie;
+  - jedno zapytanie co --delay sekund (domyślnie 3.2 s), przy HTTP 429 coraz dłuższe odczekanie (do 10 min),
+    aż do końca budżetu czasu;
   - aktualizacja "krocząca": najpierw pozycje najdawniej odświeżone, do wyczerpania --budget-min minut.
     Ceny, których nie zdążono odświeżyć, zostają z poprzedniego zrzutu (--prev).
 
@@ -121,22 +122,20 @@ def main():
                     strikes = 0
                     break
                 except RateLimited:
+                    # Nie poddajemy się — czekamy coraz dłużej, aż skończy się budżet czasu
                     strikes += 1
-                    wait = min(60 * strikes, 300)
-                    print(f"429 — czekam {wait}s", flush=True)
-                    time.sleep(wait)
-                    if strikes >= 6:
-                        print("Za dużo 429 — kończę i zapisuję postęp.")
+                    wait = min(120 * strikes, 600)
+                    if time.time() + wait > deadline:
                         found = None
                         break
+                    print(f"429 — czekam {wait}s", flush=True)
+                    time.sleep(wait)
             time.sleep(args.delay)
-            if strikes >= 6:
+            if time.time() > deadline:
                 break
             if found:
                 price = round(found / mult, 2)
                 break
-        if strikes >= 6:
-            break
 
         if price is not None:
             result[name] = {"n": name, "p": max(price, 0.03), "t": int(time.time())}

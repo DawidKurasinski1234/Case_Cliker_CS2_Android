@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -18,6 +19,7 @@ public class UIManager : MonoBehaviour
     public SteamMarketManager market;
     public UpgraderManager upgrader;
     public RankManager rank;
+    public TradeUpManager tradeUp;
 
     // Indeksy zakładek (kolejność w panels / tabButtons)
     public const int TabClicker = 0, TabUpgrades = 1, TabCases = 2, TabInventory = 3, TabMinigames = 4, TabShop = 5;
@@ -89,6 +91,23 @@ public class UIManager : MonoBehaviour
     public RectTransform inventoryGrid;
     public TMP_Text inventorySummaryText;
     public Button sellAllBtn;
+    public RectTransform inventoryScroll; // zmniejszany w trybie kontraktu (miejsce na pasek kontraktu)
+
+    [Header("Kontrakty (w panelu Ekwipunek)")]
+    public Button contractBtn;            // włącza / wyłącza tryb kontraktu
+    public GameObject contractBar;
+    public RectTransform contractSlots;   // sloty wkładu (budowane w runtime)
+    public TMP_Text contractInfoText;
+    public Button signContractBtn;
+
+    [Header("Kolekcje (w panelu Ekwipunek)")]
+    public Button collectionsBtn;           // włącza / wyłącza widok kolekcji
+    public GameObject collectionsView;
+    public RectTransform collectionList;    // lista kolekcji (wiersze budowane w runtime)
+    public RectTransform collectionGrid;    // przedmioty wybranej kolekcji
+    public TMP_Text collectionTitleText;
+    public TMP_Text collectionProgressText;
+    public Button claimCollectionBtn;
     public Sprite cardSprite; // zaokrąglone tło (przyciski na kafelkach)
     public Sprite tileSprite; // gradient kafelka przedmiotu / skrzynki
     public TMP_FontAsset uiFont; // czcionka dla elementów tworzonych w runtime
@@ -112,6 +131,18 @@ public class UIManager : MonoBehaviour
     private int currentCaseIndex;
     private DroppedItem lastReward;
     private readonly List<CaseTile> caseTiles = new List<CaseTile>();
+
+    private class InventoryCard
+    {
+        public DroppedItem item;
+        public CanvasGroup group;
+        public Outline outline;
+        public GameObject selectedMark;
+    }
+
+    private bool contractMode;
+    private readonly List<DroppedItem> contract = new List<DroppedItem>();
+    private readonly List<InventoryCard> inventoryCards = new List<InventoryCard>();
 
     private class CaseTile
     {
@@ -177,6 +208,10 @@ public class UIManager : MonoBehaviour
         Hook(rewardKeepBtn, HideReward);
 
         Hook(sellAllBtn, OnSellAll);
+        Hook(contractBtn, ToggleContractMode);
+        Hook(signContractBtn, OnSignContract);
+        Hook(collectionsBtn, ToggleCollections);
+        Hook(claimCollectionBtn, OnClaimCollection);
 
         for (int i = 0; i < betButtons.Length; i++)
         {
@@ -202,6 +237,7 @@ public class UIManager : MonoBehaviour
         {
             inventory.OnInventoryChanged += RefreshInventory;
             inventory.OnCasesChanged += HandleCasesChanged;
+            inventory.OnCollectionsChanged += HandleCollectionsChanged;
         }
         if (rank != null)
         {
@@ -212,6 +248,8 @@ public class UIManager : MonoBehaviour
 
         if (rewardPopup != null) rewardPopup.SetActive(false);
         if (toastText != null) toastText.gameObject.SetActive(false);
+        if (contractBar != null) contractBar.SetActive(false);
+        if (collectionsView != null) collectionsView.SetActive(false);
         if (shopInfoText != null)
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
 
@@ -230,6 +268,7 @@ public class UIManager : MonoBehaviour
         {
             inventory.OnInventoryChanged -= RefreshInventory;
             inventory.OnCasesChanged -= HandleCasesChanged;
+            inventory.OnCollectionsChanged -= HandleCollectionsChanged;
         }
         if (rank != null)
         {
@@ -258,6 +297,8 @@ public class UIManager : MonoBehaviour
     public void ShowTab(int index)
     {
         if (isSpinning && index != TabMinigames) return; // nie zamykamy Upgradera w trakcie kręcenia
+        if (contractMode && index != TabInventory) ToggleContractMode(); // wyjście z zakładki zamyka kontrakt
+        if (collectionsMode && index != TabInventory) ToggleCollections(); // ... i kolekcje
         currentTab = index;
 
         // Widoczny jest tylko panel wybranej zakładki (logika zarabiania działa w EconomyManager niezależnie od UI)
@@ -699,12 +740,12 @@ public class UIManager : MonoBehaviour
     // ---------------------------------------------------------------- okienko dropu / podgląd przedmiotu
 
     // fromInventory: podgląd przedmiotu klikniętego w ekwipunku (inny tytuł, "ZAMKNIJ" zamiast "ZACHOWAJ")
-    private void ShowReward(DroppedItem item, bool fromInventory)
+    private void ShowReward(DroppedItem item, bool fromInventory, string title = null)
     {
         lastReward = item;
         Color rarity = GetRarityColor(item.baseSkin.rarity);
 
-        SetText(rewardTitleText, fromInventory ? "PRZEDMIOT" : "NOWY DROP!");
+        SetText(rewardTitleText, title ?? (fromInventory ? "PRZEDMIOT" : "NOWY DROP!"));
         SetButtonLabel(rewardKeepBtn, fromInventory ? "ZAMKNIJ" : "ZACHOWAJ");
 
         SetText(rewardNameText, (item.isStatTrak ? "<color=#CF6A32>StatTrak™</color> " : "") + item.baseSkin.name);
@@ -753,22 +794,386 @@ public class UIManager : MonoBehaviour
 
         int count = inventory.playerInventory.Count;
         string priceDate = market != null && market.PricesUpdatedUtc.HasValue
-            ? $"   |   Ceny Steam: {market.PricesUpdatedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy", Inv)}"
+            ? $"\nCeny Steam: {market.PricesUpdatedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy", Inv)}"
             : "";
         SetText(inventorySummaryText, $"{count} szt.   |   Wartość: {Money(inventory.GetTotalValue())}{priceDate}");
         if (sellAllBtn != null) sellAllBtn.interactable = count > 0;
+
+        // Z kontraktu wypadają przedmioty, których już nie ma (sprzedane / zużyte)
+        contract.RemoveAll(i => !inventory.playerInventory.Contains(i));
 
         if (inventoryGrid == null) return;
         for (int i = inventoryGrid.childCount - 1; i >= 0; i--)
         {
             Destroy(inventoryGrid.GetChild(i).gameObject);
         }
+        inventoryCards.Clear();
 
         // Najnowsze dropy na początku
         for (int i = count - 1; i >= 0; i--)
         {
-            CreateSkinCard(inventory.playerInventory[i]);
+            inventoryCards.Add(CreateSkinCard(inventory.playerInventory[i]));
         }
+        RefreshContract();
+    }
+
+    private void OnInventoryCardClicked(DroppedItem item)
+    {
+        if (!contractMode)
+        {
+            ShowReward(item, true);
+            return;
+        }
+
+        if (contract.Contains(item))
+        {
+            contract.Remove(item);
+        }
+        else
+        {
+            string reason = tradeUp.WhyCannotAdd(contract, item);
+            if (!string.IsNullOrEmpty(reason))
+            {
+                ShowToast(reason, ErrorRed);
+                return;
+            }
+            contract.Add(item);
+        }
+        RefreshContract();
+    }
+
+    // ---------------------------------------------------------------- kolekcje
+
+    private class CollectionRow
+    {
+        public WeaponCase data;
+        public Image bg;
+        public TMP_Text progress;
+    }
+
+    private bool collectionsMode;
+    private int selectedCollection;
+    private readonly List<CollectionRow> collectionRows = new List<CollectionRow>();
+
+    private void ToggleCollections()
+    {
+        if (contractMode) ToggleContractMode();
+        collectionsMode = !collectionsMode;
+
+        if (collectionsView != null) collectionsView.SetActive(collectionsMode);
+        if (inventoryScroll != null) inventoryScroll.gameObject.SetActive(!collectionsMode);
+        SetButtonLabel(collectionsBtn, collectionsMode ? "ZAMKNIJ KOLEKCJE" : "KOLEKCJE");
+        if (contractBtn != null) contractBtn.interactable = !collectionsMode;
+        if (sellAllBtn != null) sellAllBtn.interactable = !collectionsMode && inventory.playerInventory.Count > 0;
+
+        if (!collectionsMode) return;
+        if (collectionRows.Count == 0) BuildCollectionList();
+        SelectCollection(selectedCollection);
+    }
+
+    private void HandleCollectionsChanged()
+    {
+        if (collectionsMode) SelectCollection(selectedCollection);
+    }
+
+    private void BuildCollectionList()
+    {
+        if (collectionList == null || Cases == null) return;
+        for (int i = collectionList.childCount - 1; i >= 0; i--) Destroy(collectionList.GetChild(i).gameObject);
+        collectionRows.Clear();
+
+        for (int i = 0; i < Cases.Count; i++)
+        {
+            int index = i;
+            GameObject row = NewUIObject("CollectionRow", collectionList);
+            Image bg = row.AddComponent<Image>();
+            bg.sprite = cardSprite;
+            bg.type = Image.Type.Sliced;
+            bg.pixelsPerUnitMultiplier = 3f;
+            Button b = row.AddComponent<Button>();
+            b.targetGraphic = bg;
+            b.onClick.AddListener(() => SelectCollection(index));
+
+            TMP_Text nameText = CreateText("Name", row.transform, 20, TextAlignmentOptions.Left);
+            Stretch(nameText.rectTransform, Vector2.zero, new Vector2(0.68f, 1f), new Vector2(16f, 0f), Vector2.zero);
+            nameText.text = Cases[i].name;
+            nameText.fontStyle = FontStyles.Bold;
+            nameText.textWrappingMode = TextWrappingModes.NoWrap;
+            nameText.overflowMode = TextOverflowModes.Ellipsis;
+
+            TMP_Text progress = CreateText("Progress", row.transform, 20, TextAlignmentOptions.Right);
+            Stretch(progress.rectTransform, new Vector2(0.68f, 0f), Vector2.one, Vector2.zero, new Vector2(-16f, 0f));
+            progress.fontStyle = FontStyles.Bold;
+
+            collectionRows.Add(new CollectionRow { data = Cases[i], bg = bg, progress = progress });
+        }
+    }
+
+    private void SelectCollection(int index)
+    {
+        if (Cases == null || Cases.Count == 0) return;
+        selectedCollection = Mathf.Clamp(index, 0, Cases.Count - 1);
+        WeaponCase c = Cases[selectedCollection];
+
+        // Lista: postęp każdej kolekcji, zaznaczenie wybranej
+        foreach (CollectionRow row in collectionRows)
+        {
+            int have = inventory.GetCollectedCount(row.data);
+            int total = InventoryAndSaveManager.GetCollectionSkins(row.data).Count;
+            bool claimed = inventory.IsCollectionClaimed(row.data);
+            bool complete = have == total && total > 0;
+
+            row.bg.color = row.data == c ? tabActiveColor : new Color(1f, 1f, 1f, 0.06f);
+            row.progress.text = claimed ? "ODEBRANO" : complete ? "ODBIERZ!" : $"{have}/{total}";
+            row.progress.color = claimed ? MoneyGreen : complete ? GoldColor : SubText;
+        }
+
+        // Nagłówek i przycisk nagrody
+        int got = inventory.GetCollectedCount(c);
+        List<WeaponSkin> skins = InventoryAndSaveManager.GetCollectionSkins(c);
+        bool isClaimed = inventory.IsCollectionClaimed(c);
+        bool isComplete = inventory.IsCollectionComplete(c);
+
+        SetText(collectionTitleText, c.name);
+        SetText(collectionProgressText,
+            $"Zebrane: <color=#E4AE39>{got}/{skins.Count}</color>      Nagroda: {inventory.collectionRewardCases} × {c.name} (bez kluczy)");
+        if (claimCollectionBtn != null) claimCollectionBtn.interactable = isComplete && !isClaimed;
+        SetButtonLabel(claimCollectionBtn, isClaimed
+            ? "NAGRODA ODEBRANA"
+            : isComplete ? $"ODBIERZ {inventory.collectionRewardCases} SKRZYNEK" : $"ZBIERZ WSZYSTKIE\n<size=75%>{got}/{skins.Count}</size>");
+
+        // Przedmioty kolekcji: od najrzadszych; zdobyte — pełne kolory i ramka w kolorze rzadkości, reszta przygaszona
+        if (collectionGrid == null) return;
+        for (int i = collectionGrid.childCount - 1; i >= 0; i--) Destroy(collectionGrid.GetChild(i).gameObject);
+
+        skins.Sort((a, b) => Array.IndexOf(TradeUpManager.TradeableRarities, b.rarity)
+            .CompareTo(Array.IndexOf(TradeUpManager.TradeableRarities, a.rarity)));
+        foreach (WeaponSkin skin in skins) CreateCollectionTile(skin, inventory.IsSkinCollected(skin.name));
+    }
+
+    private void CreateCollectionTile(WeaponSkin skin, bool collected)
+    {
+        Color rarity = GetRarityColor(skin.rarity);
+        const float textFraction = 0.24f;
+
+        GameObject card = NewUIObject("CollectionTile", collectionGrid);
+        CanvasGroup group = card.AddComponent<CanvasGroup>();
+        group.alpha = collected ? 1f : 0.45f;
+
+        Image tile = CreateTileArea(card.transform, textFraction, out Outline outline);
+        tile.raycastTarget = false;
+        if (collected)
+        {
+            outline.effectColor = new Color(rarity.r, rarity.g, rarity.b, 0.9f);
+            outline.effectDistance = new Vector2(2f, -2f);
+
+            Image glow = NewUIObject("Glow", tile.transform).AddComponent<Image>();
+            Stretch(glow.rectTransform, Vector2.zero, Vector2.one);
+            glow.color = new Color(rarity.r, rarity.g, rarity.b, 0.14f);
+            glow.raycastTarget = false;
+        }
+
+        Image icon = NewUIObject("Icon", tile.transform).AddComponent<Image>();
+        Stretch(icon.rectTransform, new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.92f));
+        icon.preserveAspect = true;
+        icon.raycastTarget = false;
+        icon.enabled = false;
+        icon.color = collected ? Color.white : new Color(0.25f, 0.25f, 0.25f, 1f); // niezdobyte: ciemna sylwetka
+        LoadSkinSprite(skin, icon);
+
+        if (collected)
+        {
+            TMP_Text tag = CreateText("Collected", tile.transform, 14, TextAlignmentOptions.TopLeft);
+            Stretch(tag.rectTransform, new Vector2(0f, 0.8f), Vector2.one, new Vector2(7f, 0f), new Vector2(0f, -5f));
+            tag.text = "ZDOBYTY";
+            tag.color = MoneyGreen;
+            tag.fontStyle = FontStyles.Bold;
+        }
+
+        Image bar = NewUIObject("RarityBar", tile.transform).AddComponent<Image>();
+        bar.rectTransform.anchorMin = Vector2.zero;
+        bar.rectTransform.anchorMax = new Vector2(1f, 0f);
+        bar.rectTransform.pivot = new Vector2(0.5f, 0f);
+        bar.rectTransform.anchoredPosition = Vector2.zero;
+        bar.rectTransform.sizeDelta = new Vector2(0f, 5f);
+        bar.color = rarity;
+        bar.raycastTarget = false;
+
+        SplitSkinName(skin.name, out string weapon, out string skinName);
+        TMP_Text weaponText = CreateText("Weapon", card.transform, 16, TextAlignmentOptions.TopLeft);
+        Stretch(weaponText.rectTransform, new Vector2(0f, textFraction * 0.5f), new Vector2(1f, textFraction), new Vector2(2f, 0f), new Vector2(-2f, -3f));
+        weaponText.text = weapon;
+        weaponText.fontStyle = FontStyles.Bold;
+        weaponText.textWrappingMode = TextWrappingModes.NoWrap;
+        weaponText.overflowMode = TextOverflowModes.Ellipsis;
+
+        TMP_Text skinText = CreateText("Skin", card.transform, 15, TextAlignmentOptions.TopLeft);
+        Stretch(skinText.rectTransform, Vector2.zero, new Vector2(1f, textFraction * 0.5f), new Vector2(2f, 0f), new Vector2(-2f, 0f));
+        skinText.text = skinName;
+        skinText.color = SubText;
+        skinText.textWrappingMode = TextWrappingModes.NoWrap;
+        skinText.overflowMode = TextOverflowModes.Ellipsis;
+    }
+
+    private void OnClaimCollection()
+    {
+        if (Cases == null) return;
+        WeaponCase c = Cases[selectedCollection];
+        if (inventory.TryClaimCollection(c))
+            ShowToast($"Kolekcja ukończona!  +{inventory.collectionRewardCases} × {c.name}", GoldColor, 3f);
+        else
+            ShowToast("Najpierw zbierz wszystkie przedmioty z kolekcji", ErrorRed);
+    }
+
+    // ---------------------------------------------------------------- kontrakty
+
+    private void ToggleContractMode()
+    {
+        if (tradeUp == null) return;
+        if (collectionsMode) ToggleCollections();
+        contractMode = !contractMode;
+        contract.Clear();
+
+        if (contractBar != null) contractBar.SetActive(contractMode);
+        if (inventoryScroll != null) inventoryScroll.offsetMax = new Vector2(-40f, contractMode ? -420f : -130f);
+        SetButtonLabel(contractBtn, contractMode ? "ZAMKNIJ KONTRAKT" : "KONTRAKT");
+        RefreshContract();
+    }
+
+    private void RefreshContract()
+    {
+        if (sellAllBtn != null) sellAllBtn.interactable = !contractMode && !collectionsMode && inventory != null && inventory.playerInventory.Count > 0;
+
+        // Kafelki w trybie kontraktu: widać tylko zaznaczone (niebieska ramka) i te, które da się jeszcze dodać —
+        // niepasujące (inna rzadkość, StatTrak / zwykłe, noże) są ukryte. GridLayoutGroup pomija ukryte kafelki.
+        foreach (InventoryCard card in inventoryCards)
+        {
+            bool selected = contractMode && contract.Contains(card.item);
+            bool usable = !contractMode || selected || string.IsNullOrEmpty(tradeUp.WhyCannotAdd(contract, card.item));
+            if (card.group.gameObject.activeSelf != usable) card.group.gameObject.SetActive(usable);
+            card.outline.effectColor = selected ? SelectBlue : TileBorder;
+            card.outline.effectDistance = selected ? new Vector2(3f, -3f) : new Vector2(1f, -1f);
+            card.selectedMark.SetActive(selected);
+        }
+
+        if (!contractMode || tradeUp == null) return;
+
+        RebuildContractSlots();
+
+        if (contract.Count == 0)
+        {
+            SetText(contractInfoText,
+                "Wybierz z ekwipunku <b>10 przedmiotów tej samej rzadkości</b> — dostaniesz 1 przedmiot o stopień rzadszy.\n" +
+                "<b>5 × Covert</b> = nóż lub rękawice.  StatTrak™ tylko ze StatTrak™.  Stan wyniku = średni float wkładu.");
+        }
+        else
+        {
+            string rarity = contract[0].baseSkin.rarity;
+            string next = TradeUpManager.NextRarity(rarity);
+            int required = TradeUpManager.RequiredCount(rarity);
+            float avgFloat = tradeUp.GetAverageFloat(contract);
+            double inputValue = contract.Sum(i => (double)i.finalPrice);
+
+            List<TradeUpManager.Outcome> outcomes = tradeUp.GetOutcomes(contract);
+            float min = float.MaxValue, max = 0f, ev = 0f;
+            foreach (TradeUpManager.Outcome o in outcomes)
+            {
+                float price = tradeUp.GetOutcomePrice(contract, o);
+                min = Mathf.Min(min, price);
+                max = Mathf.Max(max, price);
+                ev += price * o.chance;
+            }
+            if (outcomes.Count == 0) min = 0f;
+
+            List<string> caseParts = tradeUp.GetCaseChances(contract)
+                .Take(3)
+                .Select(p => $"{p.Key} {(p.Value * 100f).ToString("0", Inv)}%")
+                .ToList();
+            string cases = string.Join("  ·  ", caseParts);
+            int caseCount = tradeUp.GetCaseChances(contract).Count;
+            if (caseCount > 3) cases += $"  ·  +{caseCount - 3}";
+
+            string nextLabel = next == "Gold" ? "nóż / rękawice" : next;
+            Color nextColor = GetRarityColor(next);
+            SetText(contractInfoText,
+                $"{contract.Count}/{required} × <color=#{ColorUtility.ToHtmlStringRGB(GetRarityColor(rarity))}>{rarity}</color>" +
+                $"{(contract[0].isStatTrak ? " StatTrak™" : "")}  →  <color=#{ColorUtility.ToHtmlStringRGB(nextColor)}>{nextLabel}</color>" +
+                $"      Wkład: {Money(inputValue)}      Stan wyniku: {CaseOpener.GetWearName(avgFloat)} ({avgFloat.ToString("F3", Inv)})" +
+                $"      <color=#E4AE39>+{tradeUp.GetXpReward(contract)} XP</color>\n" +
+                $"Szanse: {cases}\n" +
+                $"Wynik: {Money(min)} – {Money(max)}   (średnio <color=#8FD166>{Money(ev)}</color>)");
+        }
+
+        bool complete = tradeUp.IsComplete(contract);
+        if (signContractBtn != null) signContractBtn.interactable = complete;
+        SetButtonLabel(signContractBtn, complete
+            ? "PODPISZ KONTRAKT"
+            : $"PODPISZ KONTRAKT\n<size=75%>{contract.Count}/{(contract.Count > 0 ? TradeUpManager.RequiredCount(contract[0].baseSkin.rarity) : 10)}</size>");
+    }
+
+    // Sloty wkładu: wypełnione (ikona + pasek rzadkości, kliknięcie usuwa) i puste
+    private void RebuildContractSlots()
+    {
+        if (contractSlots == null) return;
+        for (int i = contractSlots.childCount - 1; i >= 0; i--) Destroy(contractSlots.GetChild(i).gameObject);
+
+        int required = contract.Count > 0 ? TradeUpManager.RequiredCount(contract[0].baseSkin.rarity) : 10;
+        for (int i = 0; i < required; i++)
+        {
+            GameObject slot = NewUIObject("Slot", contractSlots);
+            slot.AddComponent<LayoutElement>().preferredWidth = 110f;
+            Image bg = slot.AddComponent<Image>();
+
+            if (i >= contract.Count)
+            {
+                bg.color = new Color(1f, 1f, 1f, 0.05f);
+                TMP_Text plus = CreateText("Plus", slot.transform, 40, TextAlignmentOptions.Center);
+                Stretch(plus.rectTransform, Vector2.zero, Vector2.one);
+                plus.text = "+";
+                plus.color = new Color(1f, 1f, 1f, 0.25f);
+                continue;
+            }
+
+            DroppedItem item = contract[i];
+            bg.sprite = tileSprite;
+            bg.color = Color.white;
+            Button b = slot.AddComponent<Button>();
+            b.targetGraphic = bg;
+            b.onClick.AddListener(() =>
+            {
+                contract.Remove(item);
+                RefreshContract();
+            });
+
+            Image icon = NewUIObject("Icon", slot.transform).AddComponent<Image>();
+            Stretch(icon.rectTransform, new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.94f));
+            icon.preserveAspect = true;
+            icon.raycastTarget = false;
+            icon.enabled = false;
+            LoadSkinSprite(item.baseSkin, icon);
+
+            Image bar = NewUIObject("RarityBar", slot.transform).AddComponent<Image>();
+            bar.rectTransform.anchorMin = Vector2.zero;
+            bar.rectTransform.anchorMax = new Vector2(1f, 0f);
+            bar.rectTransform.pivot = new Vector2(0.5f, 0f);
+            bar.rectTransform.anchoredPosition = Vector2.zero;
+            bar.rectTransform.sizeDelta = new Vector2(0f, 4f);
+            bar.color = GetRarityColor(item.baseSkin.rarity);
+            bar.raycastTarget = false;
+        }
+    }
+
+    private void OnSignContract()
+    {
+        DroppedItem result = tradeUp.SignContract(new List<DroppedItem>(contract), out string error);
+        if (result == null)
+        {
+            ShowToast(error, ErrorRed);
+            return;
+        }
+        contract.Clear();
+        RefreshContract();
+        ShowReward(result, false, "KONTRAKT");
     }
 
     private void OnSellAll()
@@ -780,7 +1185,7 @@ public class UIManager : MonoBehaviour
 
     // Kafelek przedmiotu: szary gradient z obrazkiem, pasek rzadkości pod obrazkiem, a pod nim
     // nazwa broni (pogrubiona) i nazwa skina. Cena i stan w rogach obrazka. Kliknięcie = podgląd z opcją sprzedaży.
-    private void CreateSkinCard(DroppedItem item)
+    private InventoryCard CreateSkinCard(DroppedItem item)
     {
         Color rarity = GetRarityColor(item.baseSkin.rarity);
         const float textFraction = 0.26f;
@@ -788,11 +1193,12 @@ public class UIManager : MonoBehaviour
         GameObject card = NewUIObject("SkinCard", inventoryGrid);
         Image hit = card.AddComponent<Image>();
         hit.color = new Color(0f, 0f, 0f, 0f);
+        CanvasGroup group = card.AddComponent<CanvasGroup>();
 
-        Image tile = CreateTileArea(card.transform, textFraction, out _);
+        Image tile = CreateTileArea(card.transform, textFraction, out Outline outline);
         Button cardBtn = card.AddComponent<Button>();
         cardBtn.targetGraphic = tile;
-        cardBtn.onClick.AddListener(() => ShowReward(item, true));
+        cardBtn.onClick.AddListener(() => OnInventoryCardClicked(item));
 
         Image icon = NewUIObject("Icon", tile.transform).AddComponent<Image>();
         Stretch(icon.rectTransform, new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.92f));
@@ -839,6 +1245,21 @@ public class UIManager : MonoBehaviour
         skinText.color = SubText;
         skinText.textWrappingMode = TextWrappingModes.NoWrap;
         skinText.overflowMode = TextOverflowModes.Ellipsis;
+
+        // Znacznik "w kontrakcie"
+        Image mark = NewUIObject("ContractMark", tile.transform).AddComponent<Image>();
+        mark.rectTransform.anchorMin = mark.rectTransform.anchorMax = new Vector2(1f, 1f);
+        mark.rectTransform.pivot = new Vector2(1f, 1f);
+        mark.rectTransform.anchoredPosition = new Vector2(-6f, -6f);
+        mark.rectTransform.sizeDelta = new Vector2(22f, 22f); // niebieska kropka (bez znaku ✓ — może go brakować w czcionce)
+        mark.sprite = cardSprite;
+        mark.type = Image.Type.Sliced;
+        mark.pixelsPerUnitMultiplier = 6f;
+        mark.color = SelectBlue;
+        mark.raycastTarget = false;
+        mark.gameObject.SetActive(false);
+
+        return new InventoryCard { item = item, group = group, outline = outline, selectedMark = mark.gameObject };
     }
 
     // "AK-47 | Redline" -> "AK-47" + "Redline"

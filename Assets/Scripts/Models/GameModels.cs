@@ -33,6 +33,7 @@ public class DroppedItem
 {
     public string uniqueId;
     public WeaponSkin baseSkin;
+    public string caseId;      // skrzynka (kolekcja) pochodzenia — potrzebna w kontraktach
     public bool isStatTrak;
     public string wear;
     public float floatValue;
@@ -61,5 +62,7 @@ public class SaveData
     public int xp;
     public int clicksTowardXp;
     public List<string> unlockedCases = new List<string>(); // skrzynki odblokowane za kredyty (niezależnie od rangi)
+    public List<string> collectedSkins = new List<string>();      // nazwy skinów kiedykolwiek zdobytych (kolekcje)
+    public List<string> claimedCollections = new List<string>();  // id skrzynek, za których kolekcję odebrano nagrodę
     public string lastSaveTime;
 }
