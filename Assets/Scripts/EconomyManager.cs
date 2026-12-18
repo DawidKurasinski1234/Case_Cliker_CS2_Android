@@ -6,6 +6,7 @@ using UnityEngine;
 // resetuje komponent w scenie do nich, więc balans zmieniaj tutaj, nie w Inspektorze.
 public class EconomyManager : MonoBehaviour
 {
+    public RankManager rankManager; // limity poziomów ulepszeń zależą od rangi
     [Header("Waluty Gracza")]
     public double credits = 0.0; // Używamy double zamiast float, aby w late-game nie brakło precyzji przy milionach
     public int premiumKeys = 3;  // klucze do skrzynek (bez klucza otwarcie kosztuje keyPrice)
@@ -25,10 +26,18 @@ public class EconomyManager : MonoBehaviour
 
     [Header("Ulepszenie Szczęścia (lepsze dropy ze skrzynek)")]
     public int luckLevel = 0;
-    public double[] luckUpgradeCosts = { 15.0, 60.0 }; // długość tablicy = liczba poziomów
-    public int luckRequiredRank = 1;                    // Silver II
-    [Tooltip("Każdy poziom mnoży szanse na wszystko lepsze niż Mil-Spec (1 + bonus * poziom)")]
-    public float luckBonusPerLevel = 0.10f;
+    public double luckBaseCost = 15.0;
+    public double luckCostGrowth = 1.15;
+    [Tooltip("Każdy poziom mnoży szanse na wszystko lepsze niż Mil-Spec (1 + bonus * poziom). 34 poziomy x 1.2% => zwrot ze skrzynek ok. 96%")]
+    public float luckBonusPerLevel = 0.012f;
+
+    [Header("Limity poziomów na rangę (maks. poziom = baza + naRangę * ranga)")]
+    public int clickLevelsBase = 5;
+    public int clickLevelsPerRank = 3;
+    public int botLevelsBase = 3;
+    public int botLevelsPerRank = 3;
+    public int luckLevelsBase = 0;
+    public int luckLevelsPerRank = 2;
 
     [Header("Combo")]
     public float currentComboMultiplier = 1.0f;
@@ -171,11 +180,32 @@ public class EconomyManager : MonoBehaviour
         return baseBotIncomePerSec * botLevel;
     }
 
-    public int MaxLuckLevel => luckUpgradeCosts.Length;
+    // ---- limity na rangę
+    private int PlayerRank => rankManager != null ? rankManager.CurrentRank : RankManager.RankNames.Length - 1;
+
+    public int MaxClickLevel => clickLevelsBase + clickLevelsPerRank * PlayerRank;
+    public int MaxBotLevel => botLevelsBase + botLevelsPerRank * PlayerRank;
+    public int MaxLuckLevel => luckLevelsBase + luckLevelsPerRank * PlayerRank;
+
+    public bool IsClickCapped => clickUpgradeLevel >= MaxClickLevel;
+    public bool IsBotCapped => botLevel >= MaxBotLevel;
+    public bool IsLuckCapped => luckLevel >= MaxLuckLevel;
+
+    // Najniższa ranga, na której dany poziom jest dostępny (może przekraczać ostatnią rangę = poziom nieosiągalny)
+    public int RankForClickLevel(int level) => RankForLevel(level, clickLevelsBase, clickLevelsPerRank);
+    public int RankForBotLevel(int level) => RankForLevel(level, botLevelsBase, botLevelsPerRank);
+    public int RankForLuckLevel(int level) => RankForLevel(level, luckLevelsBase, luckLevelsPerRank);
+
+    private static int RankForLevel(int level, int levelsBase, int levelsPerRank)
+    {
+        if (level <= levelsBase) return 0;
+        if (levelsPerRank <= 0) return int.MaxValue;
+        return Mathf.CeilToInt((level - levelsBase) / (float)levelsPerRank);
+    }
 
     public double GetLuckUpgradeCost()
     {
-        return luckLevel < luckUpgradeCosts.Length ? luckUpgradeCosts[luckLevel] : 0;
+        return Math.Round(luckBaseCost * Math.Pow(luckCostGrowth, luckLevel), 2);
     }
 
     public float GetLuckMultiplier(int level)
@@ -183,12 +213,10 @@ public class EconomyManager : MonoBehaviour
         return 1f + luckBonusPerLevel * level;
     }
 
-    public bool TryBuyLuckUpgrade(int playerRank, out string error)
+    public bool BuyLuckUpgrade()
     {
-        error = null;
-        if (luckLevel >= MaxLuckLevel) { error = "Szczęście jest już na maksymalnym poziomie"; return false; }
-        if (playerRank < luckRequiredRank) { error = $"Wymagana ranga: {RankManager.GetRankName(luckRequiredRank)}"; return false; }
-        if (!SpendCredits(GetLuckUpgradeCost())) { error = "Za mało środków na ulepszenie!"; return false; }
+        if (IsLuckCapped) return false;
+        if (!SpendCredits(GetLuckUpgradeCost())) return false;
         luckLevel++;
         return true;
     }
@@ -196,6 +224,7 @@ public class EconomyManager : MonoBehaviour
     // Zakup ulepszeń
     public bool BuyClickUpgrade()
     {
+        if (IsClickCapped) return false;
         double cost = GetClickUpgradeCost();
         if (credits >= cost)
         {
@@ -208,6 +237,7 @@ public class EconomyManager : MonoBehaviour
 
     public bool BuyBotUpgrade()
     {
+        if (IsBotCapped) return false;
         double cost = GetBotUpgradeCost();
         if (credits >= cost)
         {

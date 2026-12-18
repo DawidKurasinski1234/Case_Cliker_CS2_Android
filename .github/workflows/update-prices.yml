@@ -1,0 +1,51 @@
+# Codziennie pobiera ceny z rynku Steam (Tools/fetch_prices.py) i publikuje prices.json na gałęzi `prices`.
+# Gra pobiera stamtąd zrzut najwyżej raz na dobę:
+#   https://raw.githubusercontent.com/<repo>/prices/prices.json
+# Ręczne uruchomienie: GitHub -> Actions -> Update Steam prices -> Run workflow.
+name: Update Steam prices
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            Tools
+            Assets/Resources
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Poprzedni zrzut (aktualizacja krocząca)
+        run: |
+          curl -sfL -o prev.json "https://raw.githubusercontent.com/${{ github.repository }}/prices/prices.json" || echo '{}' > prev.json
+
+      - name: Pobieranie cen z rynku Steam
+        run: |
+          mkdir -p out
+          python Tools/fetch_prices.py --db Assets/Resources/items_db.json --prev prev.json --out out/prices.json --budget-min 300
+
+      - name: Publikacja na gałęzi prices
+        run: |
+          cd out
+          git init -q -b prices
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prices.json
+          git commit -qm "Ceny Steam $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" prices

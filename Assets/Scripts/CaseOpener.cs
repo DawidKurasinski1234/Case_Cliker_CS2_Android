@@ -198,13 +198,6 @@ public class CaseOpener : MonoBehaviour
 
         float floatVal = Random.Range(0.0001f, 0.9999f);
         string wearName = GetWearName(floatVal);
-        float wearMultiplier = GetWearPriceMultiplier(wearName);
-
-        float calculatedPrice = selectedSkin.basePrice * wearMultiplier;
-        if (isStatTrak) 
-        {
-            calculatedPrice *= 2.5f;
-        }
 
         return new DroppedItem
         {
@@ -213,9 +206,20 @@ public class CaseOpener : MonoBehaviour
             isStatTrak = isStatTrak,
             wear = wearName,
             floatValue = floatVal,
-            finalPrice = (float)Math.Round(calculatedPrice, 2)
+            finalPrice = CalculatePrice(selectedSkin, wearName, isStatTrak)
         };
     }
+
+    // Cena przedmiotu: cena odniesienia skina (Field-Tested, z rynku Steam albo bazowa) x stan x StatTrak.
+    // Używane przy dropie i przy przeliczaniu ekwipunku po aktualizacji cen.
+    public static float CalculatePrice(WeaponSkin skin, string wear, bool isStatTrak)
+    {
+        float price = skin.basePrice * GetWearPriceMultiplier(wear);
+        if (isStatTrak) price *= StatTrakMultiplier;
+        return (float)Math.Round(price, 2);
+    }
+
+    public const float StatTrakMultiplier = 2.5f;
 
     // Bazowe szanse CS2 (%) dla Restricted, Classified, Covert, Gold — reszta to Mil-Spec.
     // Ulepszenie Szczęścia mnoży szanse na wszystko lepsze niż Mil-Spec.
@@ -254,7 +258,8 @@ public class CaseOpener : MonoBehaviour
         return "Battle-Scarred";
     }
 
-    private float GetWearPriceMultiplier(string wear)
+    // Muszą zgadzać się z WEAR_MULT w Tools/fetch_prices.py (przeliczanie cen z rynku na Field-Tested)
+    public static float GetWearPriceMultiplier(string wear)
     {
         switch (wear)
         {

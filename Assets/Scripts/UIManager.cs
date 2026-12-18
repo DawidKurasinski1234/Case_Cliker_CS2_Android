@@ -34,6 +34,7 @@ public class UIManager : MonoBehaviour
     public TMP_Text creditsText;
     public TMP_Text comboText;
     public TMP_Text toastText;
+    public TMP_Text downloadStatusText; // postęp jednorazowego pobierania grafik
 
     [Header("Ranga (pasek boczny)")]
     public TMP_Text rankNameText;
@@ -57,6 +58,9 @@ public class UIManager : MonoBehaviour
     public Button luckUpgradeBtn;
     public TMP_Text luckUpgradeLevelText;
     public TMP_Text luckUpgradeInfoText;
+    public TMP_Text clickUpgradeRankText; // limit poziomu na randze / "ranga za niska"
+    public TMP_Text botUpgradeRankText;
+    public TMP_Text luckUpgradeRankText;
 
     [Header("Panel: Skrzynki (siatka po lewej, szczegóły po prawej)")]
     public RectTransform caseGrid;
@@ -85,7 +89,9 @@ public class UIManager : MonoBehaviour
     public RectTransform inventoryGrid;
     public TMP_Text inventorySummaryText;
     public Button sellAllBtn;
-    public Sprite cardSprite; // zaokrąglone tło kafelka (UISprite)
+    public Sprite cardSprite; // zaokrąglone tło (przyciski na kafelkach)
+    public Sprite tileSprite; // gradient kafelka przedmiotu / skrzynki
+    public TMP_FontAsset uiFont; // czcionka dla elementów tworzonych w runtime
 
     [Header("Panel: Minigry (Upgrader)")]
     public Button[] betButtons; // MIN, 1/2, x2, MAX
@@ -114,6 +120,7 @@ public class UIManager : MonoBehaviour
         public Outline outline;
         public TMP_Text countText;
         public TMP_Text lockText;
+        public GameObject lockShade;
     }
 
     private double betAmount = 0.10;
@@ -131,6 +138,9 @@ public class UIManager : MonoBehaviour
     private static readonly Color FeverOrange = new Color(0.91f, 0.54f, 0.17f);
     private static readonly Color FeverRed = new Color(0.88f, 0.29f, 0.23f);
     private static readonly Color GoldColor = new Color(0.89f, 0.68f, 0.22f);
+    private static readonly Color SelectBlue = new Color(0.42f, 0.66f, 0.85f);
+    private static readonly Color TileBorder = new Color(1f, 1f, 1f, 0.10f);
+    private static readonly Color SubText = new Color(0.72f, 0.75f, 0.79f);
 
     // ---------------------------------------------------------------- cykl życia
 
@@ -143,9 +153,21 @@ public class UIManager : MonoBehaviour
         }
 
         Hook(clickAreaBtn, OnClickArea);
-        Hook(upgradeClickBtn, () => { if (!economy.BuyClickUpgrade()) ShowToast("Za mało środków na ulepszenie!", ErrorRed); });
-        Hook(buyBotBtn, () => { if (!economy.BuyBotUpgrade()) ShowToast("Za mało środków na bota!", ErrorRed); });
-        Hook(luckUpgradeBtn, OnLuckUpgrade);
+        Hook(upgradeClickBtn, () =>
+        {
+            if (economy.BuyClickUpgrade()) return;
+            ShowToast(economy.IsClickCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
+        });
+        Hook(buyBotBtn, () =>
+        {
+            if (economy.BuyBotUpgrade()) return;
+            ShowToast(economy.IsBotCapped ? "Ranga za niska na kolejnego bota!" : "Za mało środków na bota!", ErrorRed);
+        });
+        Hook(luckUpgradeBtn, () =>
+        {
+            if (economy.BuyLuckUpgrade()) return;
+            ShowToast(economy.IsLuckCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
+        });
 
         Hook(openCaseBtn, OnOpenCase);
         Hook(buyCaseBtn, OnBuyCase);
@@ -266,6 +288,13 @@ public class UIManager : MonoBehaviour
         SetText(creditsText, MoneyBalance(economy.credits - pendingPayout));
         SetText(keysText, $"KLUCZE: <color=#E4AE39>{economy.premiumKeys}</color>");
 
+        if (downloadStatusText != null && market != null)
+        {
+            SetText(downloadStatusText, market.IsPrefetching
+                ? $"Pobieranie grafik: {market.PrefetchDone}/{market.PrefetchTotal}"
+                : "");
+        }
+
         if (comboText != null)
         {
             SetText(comboText, $"COMBO x{economy.currentComboMultiplier.ToString("F2", Inv)}");
@@ -343,10 +372,40 @@ public class UIManager : MonoBehaviour
 
         RefreshLuckUpgrade();
 
-        SetButtonLabel(upgradeClickBtn, $"ULEPSZ KLIK\n<size=80%>{Money(clickCost)}</size>");
-        SetButtonLabel(buyBotBtn, $"KUP BOTA\n<size=80%>{Money(botCost)}</size>");
-        if (upgradeClickBtn != null) upgradeClickBtn.interactable = economy.credits >= clickCost;
-        if (buyBotBtn != null) buyBotBtn.interactable = economy.credits >= botCost;
+        RefreshUpgradeButton(upgradeClickBtn, clickUpgradeRankText, "ULEPSZ KLIK", clickCost,
+            economy.clickUpgradeLevel, economy.MaxClickLevel, economy.RankForClickLevel(economy.clickUpgradeLevel + 1));
+        RefreshUpgradeButton(buyBotBtn, botUpgradeRankText, "KUP BOTA", botCost,
+            economy.botLevel, economy.MaxBotLevel, economy.RankForBotLevel(economy.botLevel + 1));
+    }
+
+    // Przycisk ulepszenia + linijka nad nim: limit na obecnej randze albo "ranga za niska — kolejny poziom od: X"
+    private void RefreshUpgradeButton(Button button, TMP_Text rankLine, string label, double cost, int level, int maxLevel, int rankForNext)
+    {
+        bool capped = level >= maxLevel;
+        bool unreachable = rankForNext > RankManager.RankNames.Length - 1;
+
+        if (rankLine != null)
+        {
+            if (!capped)
+            {
+                rankLine.color = SubText;
+                SetText(rankLine, $"Limit na tej randze: Lv {maxLevel}");
+            }
+            else if (unreachable)
+            {
+                rankLine.color = GoldColor;
+                SetText(rankLine, "Osiągnięto maksymalny poziom");
+            }
+            else
+            {
+                rankLine.color = ErrorRed;
+                SetText(rankLine, $"Ranga za niska — kolejny poziom od: {RankManager.GetRankName(rankForNext)}");
+            }
+        }
+
+        if (capped) SetButtonLabel(button, unreachable ? "MAKSYMALNY POZIOM" : $"ZA NISKA RANGA\n<size=80%>{Money(cost)}</size>");
+        else SetButtonLabel(button, $"{label}\n<size=80%>{Money(cost)}</size>");
+        if (button != null) button.interactable = !capped && economy.credits >= cost;
     }
 
     private void RefreshLuckUpgrade()
@@ -354,31 +413,13 @@ public class UIManager : MonoBehaviour
         if (caseOpener == null) return;
 
         int level = economy.luckLevel;
-        bool maxed = level >= economy.MaxLuckLevel;
-        bool rankOk = rank == null || rank.CurrentRank >= economy.luckRequiredRank;
-        double cost = economy.GetLuckUpgradeCost();
-        string now = caseOpener.GetBetterThanMilSpecChance(level).ToString("F1", Inv);
+        SetText(luckUpgradeLevelText, $"Lv {level}");
+        SetText(luckUpgradeInfoText,
+            $"Szansa na drop lepszy niż Mil-Spec:\n<color=#EDF0F4>{caseOpener.GetBetterThanMilSpecChance(level).ToString("F2", Inv)}%</color>  →  " +
+            $"<color=#8FD166>{caseOpener.GetBetterThanMilSpecChance(level + 1).ToString("F2", Inv)}%</color>");
 
-        SetText(luckUpgradeLevelText, $"Lv {level}/{economy.MaxLuckLevel}");
-        SetText(luckUpgradeInfoText, maxed
-            ? $"Szansa na drop lepszy\nniż Mil-Spec: <color=#EDF0F4>{now}%</color>"
-            : $"Szansa na drop lepszy niż Mil-Spec:\n<color=#EDF0F4>{now}%</color>  →  " +
-              $"<color=#8FD166>{caseOpener.GetBetterThanMilSpecChance(level + 1).ToString("F1", Inv)}%</color>");
-
-        if (maxed) SetButtonLabel(luckUpgradeBtn, "MAKSYMALNY\n<size=80%>poziom</size>");
-        else if (!rankOk) SetButtonLabel(luckUpgradeBtn, $"WYMAGA RANGI\n<size=80%>{RankManager.GetRankName(economy.luckRequiredRank)}</size>");
-        else SetButtonLabel(luckUpgradeBtn, $"ULEPSZ\n<size=80%>{Money(cost)}</size>");
-
-        if (luckUpgradeBtn != null) luckUpgradeBtn.interactable = !maxed && rankOk && economy.credits >= cost;
-    }
-
-    private void OnLuckUpgrade()
-    {
-        int playerRank = rank != null ? rank.CurrentRank : int.MaxValue;
-        if (economy.TryBuyLuckUpgrade(playerRank, out string error))
-            ShowToast($"Szczęście: poziom {economy.luckLevel}!", GoldColor);
-        else
-            ShowToast(error, ErrorRed);
+        RefreshUpgradeButton(luckUpgradeBtn, luckUpgradeRankText, "ULEPSZ", economy.GetLuckUpgradeCost(),
+            level, economy.MaxLuckLevel, economy.RankForLuckLevel(level + 1));
     }
 
     // ---------------------------------------------------------------- ranga
@@ -463,22 +504,22 @@ public class UIManager : MonoBehaviour
         RefreshCaseTiles();
     }
 
+    // Kafelek skrzynki: szary gradient z ikoną, licznik w rogu, podpis pod spodem
     private CaseTile CreateCaseTile(WeaponCase c, int index)
     {
         GameObject tileGo = NewUIObject("CaseTile", caseGrid);
-        Image bg = tileGo.AddComponent<Image>();
-        bg.sprite = cardSprite;
-        bg.type = Image.Type.Sliced;
-        bg.color = new Color(0.10f, 0.125f, 0.16f, 1f);
-        Outline outline = tileGo.AddComponent<Outline>();
-        outline.effectDistance = new Vector2(2f, -2f);
+        Image hit = tileGo.AddComponent<Image>();
+        hit.color = new Color(0f, 0f, 0f, 0f); // przezroczysty — łapie kliknięcia w cały kafelek
         CanvasGroup group = tileGo.AddComponent<CanvasGroup>();
+
+        Image tile = CreateTileArea(tileGo.transform, 0.22f, out Outline outline);
+        outline.effectDistance = new Vector2(2f, -2f);
         Button button = tileGo.AddComponent<Button>();
-        button.targetGraphic = bg;
+        button.targetGraphic = tile;
         button.onClick.AddListener(() => SelectCase(index));
 
-        Image icon = NewUIObject("Icon", tileGo.transform).AddComponent<Image>();
-        Stretch(icon.rectTransform, new Vector2(0.1f, 0.30f), new Vector2(0.9f, 0.95f));
+        Image icon = NewUIObject("Icon", tile.transform).AddComponent<Image>();
+        Stretch(icon.rectTransform, new Vector2(0.08f, 0.06f), new Vector2(0.92f, 0.94f));
         icon.preserveAspect = true;
         icon.raycastTarget = false;
         icon.enabled = false;
@@ -492,21 +533,40 @@ public class UIManager : MonoBehaviour
             });
         }
 
-        TMP_Text nameText = CreateText("Name", tileGo.transform, 16, TextAlignmentOptions.Center);
-        Stretch(nameText.rectTransform, new Vector2(0f, 0.02f), new Vector2(1f, 0.30f), new Vector2(6f, 0f), new Vector2(-6f, 0f));
-        nameText.text = c.name.Replace(" Weapon Case", "").Replace(" Case", "");
-        nameText.fontStyle = FontStyles.Bold;
-
-        TMP_Text countText = CreateText("Count", tileGo.transform, 22, TextAlignmentOptions.TopRight);
-        Stretch(countText.rectTransform, new Vector2(0.5f, 0.78f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-10f, -6f));
-        countText.color = GoldColor;
+        TMP_Text countText = CreateText("Count", tile.transform, 22, TextAlignmentOptions.TopRight);
+        Stretch(countText.rectTransform, new Vector2(0.5f, 0.70f), Vector2.one, Vector2.zero, new Vector2(-8f, -4f));
+        countText.color = Color.white;
         countText.fontStyle = FontStyles.Bold;
 
-        TMP_Text lockText = CreateText("Lock", tileGo.transform, 16, TextAlignmentOptions.Center);
-        Stretch(lockText.rectTransform, new Vector2(0f, 0.35f), new Vector2(1f, 0.75f), new Vector2(6f, 0f), new Vector2(-6f, 0f));
+        Image shade = NewUIObject("LockShade", tile.transform).AddComponent<Image>();
+        Stretch(shade.rectTransform, Vector2.zero, Vector2.one);
+        shade.color = new Color(0f, 0f, 0f, 0.55f);
+        shade.raycastTarget = false;
+
+        TMP_Text lockText = CreateText("Lock", tile.transform, 17, TextAlignmentOptions.Center);
+        Stretch(lockText.rectTransform, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), new Vector2(6f, 0f), new Vector2(-6f, 0f));
         lockText.fontStyle = FontStyles.Bold;
 
-        return new CaseTile { data = c, group = group, outline = outline, countText = countText, lockText = lockText };
+        TMP_Text nameText = CreateText("Name", tileGo.transform, 17, TextAlignmentOptions.TopLeft);
+        Stretch(nameText.rectTransform, Vector2.zero, new Vector2(1f, 0.21f), new Vector2(2f, 0f), new Vector2(-2f, 0f));
+        nameText.text = c.name;
+        nameText.fontStyle = FontStyles.Bold;
+        nameText.overflowMode = TextOverflowModes.Ellipsis;
+
+        return new CaseTile { data = c, group = group, outline = outline, countText = countText, lockText = lockText, lockShade = shade.gameObject };
+    }
+
+    // Górna część kafelka (od textFraction do 1): gradient + cienka jasna ramka; pod spodem zostaje miejsce na podpis
+    private Image CreateTileArea(Transform parent, float textFraction, out Outline outline)
+    {
+        Image tile = NewUIObject("Tile", parent).AddComponent<Image>();
+        Stretch(tile.rectTransform, new Vector2(0f, textFraction), Vector2.one);
+        tile.sprite = tileSprite;
+        tile.color = Color.white;
+        outline = tile.gameObject.AddComponent<Outline>();
+        outline.effectColor = TileBorder;
+        outline.effectDistance = new Vector2(1f, -1f);
+        return tile;
     }
 
     private void RefreshCaseTiles()
@@ -517,14 +577,15 @@ public class UIManager : MonoBehaviour
             bool unlocked = IsUnlocked(tile.data);
             int owned = inventory != null ? inventory.GetCaseCount(tile.data.id) : 0;
 
-            tile.group.alpha = unlocked ? 1f : 0.45f;
+            tile.group.alpha = unlocked ? 1f : 0.75f;
+            tile.lockShade.SetActive(!unlocked);
             if (unlocked) tile.lockText.text = "";
             else if (!caseOpener.MeetsRank(tile.data))
                 tile.lockText.text = $"ZABLOKOWANE\n<size=85%>{RankManager.GetRankName(tile.data.requiredRank)}</size>";
             else
                 tile.lockText.text = $"<color=#E4AE39>ODBLOKUJ</color>\n<size=85%>{Money(caseOpener.GetUnlockPrice(tile.data))}</size>";
             tile.countText.text = owned > 0 ? $"x{owned}" : "";
-            tile.outline.effectColor = i == currentCaseIndex ? GoldColor : new Color(0f, 0f, 0f, 0f);
+            tile.outline.effectColor = i == currentCaseIndex ? SelectBlue : TileBorder;
         }
     }
 
@@ -544,15 +605,18 @@ public class UIManager : MonoBehaviour
         if (caseImage != null && market != null && !string.IsNullOrEmpty(c.imageUrl))
         {
             string caseId = c.id;
-            market.GetSprite(caseId, c.imageUrl, sprite =>
+            bool gotHd = false;
+            void Show(Sprite sprite, bool hd)
             {
-                if (caseImage != null && sprite != null && CurrentCase != null && CurrentCase.id == caseId)
-                {
-                    caseImage.sprite = sprite;
-                    caseImage.enabled = true;
-                    caseImage.color = IsUnlocked(CurrentCase) ? Color.white : new Color(1f, 1f, 1f, 0.35f);
-                }
-            });
+                if (caseImage == null || sprite == null || CurrentCase == null || CurrentCase.id != caseId) return;
+                if (gotHd && !hd) return; // nie zastępujemy pełnej rozdzielczości ikoną
+                gotHd |= hd;
+                caseImage.sprite = sprite;
+                caseImage.enabled = true;
+                caseImage.color = IsUnlocked(CurrentCase) ? Color.white : new Color(1f, 1f, 1f, 0.35f);
+            }
+            market.GetSprite(caseId, c.imageUrl, s => Show(s, false));
+            market.GetSprite(caseId, c.imageUrl, s => Show(s, true), true);
         }
 
         RefreshCaseButtons();
@@ -655,7 +719,7 @@ public class UIManager : MonoBehaviour
         if (rewardImage != null)
         {
             rewardImage.enabled = false;
-            LoadSkinSprite(item.baseSkin, rewardImage);
+            LoadSkinSprite(item.baseSkin, rewardImage, true);
         }
 
         if (rewardPopup != null)
@@ -688,7 +752,10 @@ public class UIManager : MonoBehaviour
         if (inventory == null) return;
 
         int count = inventory.playerInventory.Count;
-        SetText(inventorySummaryText, $"{count} szt.   |   Wartość: {Money(inventory.GetTotalValue())}");
+        string priceDate = market != null && market.PricesUpdatedUtc.HasValue
+            ? $"   |   Ceny Steam: {market.PricesUpdatedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy", Inv)}"
+            : "";
+        SetText(inventorySummaryText, $"{count} szt.   |   Wartość: {Money(inventory.GetTotalValue())}{priceDate}");
         if (sellAllBtn != null) sellAllBtn.interactable = count > 0;
 
         if (inventoryGrid == null) return;
@@ -711,66 +778,44 @@ public class UIManager : MonoBehaviour
         ShowToast($"Sprzedano wszystko za {Money(total)}", MoneyGreen);
     }
 
-    // Kafelek 260x210 (rozmiar wymusza GridLayoutGroup): ciemne półprzezroczyste tło, cienka ramka
-    // i poświata w kolorze rzadkości, ikona ze Steama, nazwa, cena, przycisk sprzedaży i dolny pasek rzadkości.
+    // Kafelek przedmiotu: szary gradient z obrazkiem, pasek rzadkości pod obrazkiem, a pod nim
+    // nazwa broni (pogrubiona) i nazwa skina. Cena i stan w rogach obrazka. Kliknięcie = podgląd z opcją sprzedaży.
     private void CreateSkinCard(DroppedItem item)
     {
         Color rarity = GetRarityColor(item.baseSkin.rarity);
+        const float textFraction = 0.26f;
 
         GameObject card = NewUIObject("SkinCard", inventoryGrid);
-        Image bg = card.AddComponent<Image>();
-        bg.sprite = cardSprite;
-        bg.type = Image.Type.Sliced;
-        bg.color = new Color(0.10f, 0.125f, 0.16f, 1f);
-        Outline outline = card.AddComponent<Outline>();
-        outline.effectColor = new Color(rarity.r, rarity.g, rarity.b, 0.55f);
-        outline.effectDistance = new Vector2(1.5f, -1.5f);
-        Button cardBtn = card.AddComponent<Button>(); // kliknięcie kafelka = podgląd jak przy dropie
-        cardBtn.targetGraphic = bg;
+        Image hit = card.AddComponent<Image>();
+        hit.color = new Color(0f, 0f, 0f, 0f);
+
+        Image tile = CreateTileArea(card.transform, textFraction, out _);
+        Button cardBtn = card.AddComponent<Button>();
+        cardBtn.targetGraphic = tile;
         cardBtn.onClick.AddListener(() => ShowReward(item, true));
 
-        Image glow = NewUIObject("Glow", card.transform).AddComponent<Image>();
-        Stretch(glow.rectTransform, new Vector2(0f, 0.25f), new Vector2(1f, 1f));
-        glow.color = new Color(rarity.r, rarity.g, rarity.b, 0.08f);
-        glow.raycastTarget = false;
-
-        Image icon = NewUIObject("Icon", card.transform).AddComponent<Image>();
-        Stretch(icon.rectTransform, new Vector2(0.08f, 0.36f), new Vector2(0.92f, 0.97f));
+        Image icon = NewUIObject("Icon", tile.transform).AddComponent<Image>();
+        Stretch(icon.rectTransform, new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.92f));
         icon.preserveAspect = true;
         icon.raycastTarget = false;
         icon.enabled = false;
         LoadSkinSprite(item.baseSkin, icon);
 
-        TMP_Text nameText = CreateText("Name", card.transform, 17, TextAlignmentOptions.Left);
-        Stretch(nameText.rectTransform, new Vector2(0f, 0.20f), new Vector2(1f, 0.36f), new Vector2(10f, 0f), new Vector2(-10f, 0f));
-        nameText.text = (item.isStatTrak ? "<color=#CF6A32>ST™</color> " : "") + item.baseSkin.name;
-        nameText.textWrappingMode = TextWrappingModes.NoWrap;
-        nameText.overflowMode = TextOverflowModes.Ellipsis;
+        TMP_Text wearText = CreateText("Wear", tile.transform, 15, TextAlignmentOptions.TopLeft);
+        Stretch(wearText.rectTransform, new Vector2(0f, 0.75f), new Vector2(0.6f, 1f), new Vector2(7f, 0f), new Vector2(0f, -5f));
+        wearText.text = (item.isStatTrak ? "<color=#CF6A32>ST™</color>  " : "") + ShortWear(item.wear);
+        wearText.color = SubText;
+        wearText.fontStyle = FontStyles.Bold;
 
-        TMP_Text priceText = CreateText("Price", card.transform, 20, TextAlignmentOptions.Left);
-        Stretch(priceText.rectTransform, new Vector2(0f, 0.03f), new Vector2(0.55f, 0.20f), new Vector2(10f, 0f), Vector2.zero);
+        TMP_Text priceText = CreateText("Price", tile.transform, 17, TextAlignmentOptions.BottomRight);
+        Stretch(priceText.rectTransform, new Vector2(0.4f, 0f), new Vector2(1f, 0.25f), Vector2.zero, new Vector2(-7f, 0f));
+        priceText.rectTransform.offsetMin = new Vector2(0f, 9f);
         priceText.text = Money(item.finalPrice);
         priceText.color = MoneyGreen;
         priceText.fontStyle = FontStyles.Bold;
 
-        GameObject sellGo = NewUIObject("SellBtn", card.transform);
-        Image sellBg = sellGo.AddComponent<Image>();
-        sellBg.sprite = cardSprite;
-        sellBg.type = Image.Type.Sliced;
-        sellBg.pixelsPerUnitMultiplier = 3f;
-        sellBg.color = new Color(0.145f, 0.176f, 0.22f, 1f);
-        Button sellBtn = sellGo.AddComponent<Button>();
-        Stretch(sellBg.rectTransform, new Vector2(0.56f, 0.04f), new Vector2(0.96f, 0.19f));
-        TMP_Text sellLabel = CreateText("Text (TMP)", sellGo.transform, 15, TextAlignmentOptions.Center);
-        Stretch(sellLabel.rectTransform, Vector2.zero, Vector2.one);
-        sellLabel.text = "SPRZEDAJ";
-        sellBtn.onClick.AddListener(() =>
-        {
-            inventory.SellItem(item);
-            ShowToast($"Sprzedano za {Money(item.finalPrice)}", MoneyGreen);
-        });
-
-        Image bar = NewUIObject("RarityBar", card.transform).AddComponent<Image>();
+        // Pasek rzadkości na dole obrazka
+        Image bar = NewUIObject("RarityBar", tile.transform).AddComponent<Image>();
         bar.rectTransform.anchorMin = new Vector2(0f, 0f);
         bar.rectTransform.anchorMax = new Vector2(1f, 0f);
         bar.rectTransform.pivot = new Vector2(0.5f, 0f);
@@ -778,6 +823,44 @@ public class UIManager : MonoBehaviour
         bar.rectTransform.sizeDelta = new Vector2(0f, 5f);
         bar.color = rarity;
         bar.raycastTarget = false;
+
+        SplitSkinName(item.baseSkin.name, out string weapon, out string skin);
+
+        TMP_Text weaponText = CreateText("Weapon", card.transform, 17, TextAlignmentOptions.TopLeft);
+        Stretch(weaponText.rectTransform, new Vector2(0f, textFraction * 0.5f), new Vector2(1f, textFraction), new Vector2(2f, 0f), new Vector2(-2f, -3f));
+        weaponText.text = weapon;
+        weaponText.fontStyle = FontStyles.Bold;
+        weaponText.textWrappingMode = TextWrappingModes.NoWrap;
+        weaponText.overflowMode = TextOverflowModes.Ellipsis;
+
+        TMP_Text skinText = CreateText("Skin", card.transform, 16, TextAlignmentOptions.TopLeft);
+        Stretch(skinText.rectTransform, Vector2.zero, new Vector2(1f, textFraction * 0.5f), new Vector2(2f, 0f), new Vector2(-2f, 0f));
+        skinText.text = skin;
+        skinText.color = SubText;
+        skinText.textWrappingMode = TextWrappingModes.NoWrap;
+        skinText.overflowMode = TextOverflowModes.Ellipsis;
+    }
+
+    // "AK-47 | Redline" -> "AK-47" + "Redline"
+    private static void SplitSkinName(string fullName, out string weapon, out string skin)
+    {
+        int bar = fullName.IndexOf('|');
+        if (bar < 0) { weapon = fullName; skin = ""; return; }
+        weapon = fullName.Substring(0, bar).Trim();
+        skin = fullName.Substring(bar + 1).Trim();
+    }
+
+    private static string ShortWear(string wear)
+    {
+        switch (wear)
+        {
+            case "Factory New": return "FN";
+            case "Minimal Wear": return "MW";
+            case "Field-Tested": return "FT";
+            case "Well-Worn": return "WW";
+            case "Battle-Scarred": return "BS";
+            default: return "";
+        }
     }
 
     // ---------------------------------------------------------------- panel Minigry (Upgrader)
@@ -921,16 +1004,26 @@ public class UIManager : MonoBehaviour
         target.localScale = Vector3.one;
     }
 
-    private void LoadSkinSprite(WeaponSkin skin, Image target)
+    // highRes: najpierw pokazujemy ikonę 256 px z dysku, a potem podmieniamy ją na pełną rozdzielczość
+    private void LoadSkinSprite(WeaponSkin skin, Image target, bool highRes = false)
     {
         if (market == null || skin == null) return;
+        Sprite hd = null;
         market.GetSkinSprite(skin, sprite =>
         {
             // Kafelek mógł zostać zniszczony zanim obrazek się pobrał
-            if (target == null || sprite == null) return;
+            if (target == null || sprite == null || hd != null) return;
             target.sprite = sprite;
             target.enabled = true;
         });
+        if (!highRes) return;
+        market.GetSkinSprite(skin, sprite =>
+        {
+            if (target == null || sprite == null || lastReward == null || lastReward.baseSkin != skin) return;
+            hd = sprite;
+            target.sprite = sprite;
+            target.enabled = true;
+        }, true);
     }
 
     public static string Money(double value)
@@ -1006,9 +1099,10 @@ public class UIManager : MonoBehaviour
         return go;
     }
 
-    private static TMP_Text CreateText(string name, Transform parent, float size, TextAlignmentOptions align)
+    private TMP_Text CreateText(string name, Transform parent, float size, TextAlignmentOptions align)
     {
         TextMeshProUGUI text = NewUIObject(name, parent).AddComponent<TextMeshProUGUI>();
+        if (uiFont != null) text.font = uiFont;
         text.fontSize = size;
         text.alignment = align;
         text.color = Color.white;

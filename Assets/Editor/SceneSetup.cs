@@ -1,9 +1,11 @@
+using System.Collections.Generic;
 using System.Linq;
 using TMPro;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.UI;
 
 // Tools > Case Clicker > Setup Scene
@@ -15,19 +17,30 @@ public static class SceneSetup
 {
     private const string ScenePath = "Assets/Scenes/SampleScene.unity";
 
-    // Paleta (ciemny grafit CS2 Panorama + jeden złoty akcent; zielony tylko dla głównych akcji)
-    private static readonly Color BgColor = new Color(0.055f, 0.067f, 0.09f, 1f);       // #0E1117
-    private static readonly Color SidebarColor = new Color(0.078f, 0.098f, 0.13f, 1f);  // #141922
-    private static readonly Color HudColor = new Color(0.078f, 0.098f, 0.13f, 1f);
-    private static readonly Color SurfaceColor = new Color(0.10f, 0.125f, 0.16f, 1f);   // #1A2029 — karty, koło
-    private static readonly Color ButtonColor = new Color(0.145f, 0.176f, 0.22f, 1f);   // #252D38
-    private static readonly Color ActiveColor = new Color(0.23f, 0.27f, 0.34f, 1f);     // zaznaczona zakładka
-    private static readonly Color GreenColor = new Color(0.31f, 0.55f, 0.22f, 1f);      // #4F8C38 — OTWÓRZ / KRĘĆ
-    private static readonly Color DangerColor = new Color(0.50f, 0.20f, 0.20f, 1f);     // sprzedaż
-    private static readonly Color GoldColor = new Color(0.89f, 0.68f, 0.22f, 1f);       // #E4AE39 — kasa, akcenty
-    private static readonly Color BorderColor = new Color(0.20f, 0.24f, 0.30f, 1f);
-    private static readonly Color TextColor = new Color(0.93f, 0.94f, 0.96f, 1f);
-    private static readonly Color MutedText = new Color(0.68f, 0.72f, 0.79f, 1f);
+    // Paleta: stalowe szarości (tło z gradientem, szare kafelki), niebieski akcent zaznaczenia,
+    // złoty tylko dla salda / rangi, zielony dla głównych akcji.
+    private static readonly Color BgTop = new Color(0.20f, 0.22f, 0.245f, 1f);
+    private static readonly Color BgBottom = new Color(0.085f, 0.095f, 0.11f, 1f);
+    private static readonly Color BgColor = new Color(0.12f, 0.13f, 0.15f, 1f);
+    private static readonly Color SidebarColor = new Color(0.06f, 0.067f, 0.078f, 0.94f);
+    private static readonly Color HudColor = new Color(0.06f, 0.067f, 0.078f, 0.90f);
+    private static readonly Color SurfaceColor = new Color(0.15f, 0.163f, 0.183f, 0.96f);  // karty, koło
+    private static readonly Color ButtonColor = new Color(0.25f, 0.27f, 0.30f, 1f);
+    private static readonly Color TabColor = new Color(1f, 1f, 1f, 0.04f);                 // zakładka nieaktywna: płaska
+    private static readonly Color ActiveColor = new Color(0.29f, 0.47f, 0.60f, 1f);        // niebieskie podświetlenie
+    private static readonly Color GreenColor = new Color(0.33f, 0.55f, 0.24f, 1f);         // OTWÓRZ / KRĘĆ / KUP
+    private static readonly Color DangerColor = new Color(0.52f, 0.22f, 0.21f, 1f);        // sprzedaż
+    private static readonly Color GoldColor = new Color(0.89f, 0.68f, 0.22f, 1f);          // saldo, ranga
+    private static readonly Color BorderColor = new Color(1f, 1f, 1f, 0.08f);
+    private static readonly Color TextColor = new Color(0.92f, 0.93f, 0.94f, 1f);
+    private static readonly Color MutedText = new Color(0.66f, 0.69f, 0.73f, 1f);
+    private static readonly Color TileTop = new Color(0.37f, 0.39f, 0.42f, 1f);           // kafelek przedmiotu: gradient
+    private static readonly Color TileBottom = new Color(0.23f, 0.245f, 0.265f, 1f);
+
+    private const string FontFolder = "Assets/UI/Fonts";
+    private static TMP_FontAsset uiFont;
+    private static Sprite tileSprite;
+    private static Sprite bgSprite;
 
     private const string GeneratedFolder = "Assets/UI/Generated";
     private static Sprite roundedSprite;
@@ -46,9 +59,12 @@ public static class SceneSetup
         // Własne sprite'y w wysokiej rozdzielczości — wbudowany Knob.psd (32px) rozciągnięty do 400px jest rozmazany
         roundedSprite = GenerateSprite("RoundedRect.png", 96, 96, 24, true);
         circleSprite = GenerateSprite("Circle.png", 512, 512, 256, false);
+        tileSprite = GenerateGradient("TileGradient.png", TileTop, TileBottom);
+        bgSprite = GenerateGradient("BgGradient.png", BgTop, BgBottom);
 
         ConfigurePlayerSettings();
         EnsureBrightFontMaterial();
+        uiFont = EnsureUiFont();
 
         GameObject[] roots = scene.GetRootGameObjects();
         GameObject canvasGo = roots.FirstOrDefault(g => g.name == "Canvas");
@@ -77,8 +93,10 @@ public static class SceneSetup
         inventory.economyManager = economy;
         inventory.databaseManager = database;
         market.databaseManager = database;
+        market.inventoryManager = inventory;
         upgrader.economyManager = economy;
         rank.economyManager = economy;
+        economy.rankManager = rank;
         caseOpener.rankManager = rank;
         inventory.rankManager = rank;
 
@@ -95,7 +113,7 @@ public static class SceneSetup
 
         Transform background = Child(canvas, "Background");
         Stretch(background);
-        Img(background, BgColor).raycastTarget = false;
+        Img(background, Color.white, bgSprite).raycastTarget = false;
         background.SetSiblingIndex(0);
 
         UIManager ui = Comp<UIManager>(canvasGo);
@@ -107,10 +125,12 @@ public static class SceneSetup
         ui.upgrader = upgrader;
         ui.rank = rank;
         ui.cardSprite = roundedSprite;
-        ui.tabNormalColor = ButtonColor;
+        ui.tileSprite = tileSprite;
+        ui.uiFont = uiFont;
+        ui.tabNormalColor = TabColor;
         ui.tabActiveColor = ActiveColor;
-        ui.labelNormalColor = TextColor;
-        ui.labelActiveColor = GoldColor;
+        ui.labelNormalColor = new Color(0.80f, 0.82f, 0.85f, 1f);
+        ui.labelActiveColor = Color.white;
 
         BuildSidebar(canvas, ui);
         BuildHud(canvas, ui);
@@ -186,7 +206,7 @@ public static class SceneSetup
 
         VerticalLayoutGroup layout = Comp<VerticalLayoutGroup>(sidebar.gameObject);
         layout.padding = new RectOffset(20, 20, 24, 24);
-        layout.spacing = 16;
+        layout.spacing = 10;
         layout.childAlignment = TextAnchor.UpperCenter;
         layout.childControlWidth = true;
         layout.childControlHeight = false;
@@ -205,8 +225,12 @@ public static class SceneSetup
         ui.tabButtons = new Button[names.Length];
         for (int i = 0; i < names.Length; i++)
         {
-            Button b = Btn(sidebar, names[i], labels[i], ButtonColor, 28);
+            Button b = Btn(sidebar, names[i], labels[i], TabColor, 30);
             ((RectTransform)b.transform).sizeDelta = new Vector2(240, 96); // 6 zakładek musi się zmieścić nad panelem rangi
+            Image tabImg = b.GetComponent<Image>();
+            tabImg.sprite = null; // płaskie, kanciaste zakładki
+            tabImg.type = Image.Type.Simple;
+            b.GetComponentInChildren<TextMeshProUGUI>().characterSpacing = 2;
             b.transform.SetSiblingIndex(i + 1);
             ui.tabButtons[i] = b;
         }
@@ -246,6 +270,9 @@ public static class SceneSetup
             Transform t = hud.Find(old);
             if (t != null) Object.DestroyImmediate(t.gameObject);
         }
+
+        ui.downloadStatusText = Text(hud, "DownloadStatusText", "", 22, TextAlignmentOptions.Right, MutedText, FontStyles.Bold);
+        SetRect(ui.downloadStatusText.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-36, 4), new Vector2(420, 40));
 
         // Combo na środku górnego paska, większe
         ui.comboText = Text(hud, "ComboText", "COMBO x1.00", 46, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
@@ -298,16 +325,16 @@ public static class SceneSetup
         Header(panel, "ULEPSZENIA");
 
         UpgradeCard(panel, "ClickUpgrade", "KLIKNIĘCIE", new Vector2(-525, -10),
-            out ui.clickUpgradeLevelText, out ui.clickUpgradeInfoText, out ui.upgradeClickBtn, "UpgradeClickBtn", "ULEPSZ KLIK");
+            out ui.clickUpgradeLevelText, out ui.clickUpgradeInfoText, out ui.clickUpgradeRankText, out ui.upgradeClickBtn, "UpgradeClickBtn", "ULEPSZ KLIK");
         UpgradeCard(panel, "BotUpgrade", "BOTY", new Vector2(0, -10),
-            out ui.botUpgradeLevelText, out ui.botUpgradeInfoText, out ui.buyBotBtn, "BuyBotBtn", "KUP BOTA");
+            out ui.botUpgradeLevelText, out ui.botUpgradeInfoText, out ui.botUpgradeRankText, out ui.buyBotBtn, "BuyBotBtn", "KUP BOTA");
         UpgradeCard(panel, "LuckUpgrade", "SZCZĘŚCIE", new Vector2(525, -10),
-            out ui.luckUpgradeLevelText, out ui.luckUpgradeInfoText, out ui.luckUpgradeBtn, "LuckUpgradeBtn", "ULEPSZ");
+            out ui.luckUpgradeLevelText, out ui.luckUpgradeInfoText, out ui.luckUpgradeRankText, out ui.luckUpgradeBtn, "LuckUpgradeBtn", "ULEPSZ");
     }
 
     // Karta ulepszenia: tytuł, poziom, opis (teraz / po ulepszeniu) i przycisk zakupu
     private static void UpgradeCard(Transform panel, string prefix, string title, Vector2 pos,
-        out TMP_Text levelText, out TMP_Text infoText, out Button buyBtn, string btnName, string btnLabel)
+        out TMP_Text levelText, out TMP_Text infoText, out TMP_Text rankText, out Button buyBtn, string btnName, string btnLabel)
     {
         Transform card = Child(panel, prefix + "Card");
         SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), pos, new Vector2(500, 640));
@@ -322,6 +349,10 @@ public static class SceneSetup
 
         infoText = Text(card, "InfoText", "", 26, TextAlignmentOptions.Center, MutedText);
         SetRect(infoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -20), new Vector2(460, 130));
+
+        // Między opisem a przyciskiem: limit poziomu na obecnej randze / informacja, że ranga jest za niska
+        rankText = Text(card, "RankLimitText", "", 22, TextAlignmentOptions.Center, MutedText, FontStyles.Bold);
+        SetRect(rankText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -118), new Vector2(460, 56));
 
         buyBtn = Btn(card, btnName, btnLabel, GreenColor, 30);
         SetRect(buyBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(420, 130));
@@ -351,7 +382,7 @@ public static class SceneSetup
         RectTransform scrollRt = (RectTransform)scroll;
         scrollRt.offsetMin = new Vector2(40, 30);
         scrollRt.offsetMax = new Vector2(-720, -110);
-        ui.caseGrid = ScrollGrid(scroll, new Vector2(200, 210), new Vector2(16, 16));
+        ui.caseGrid = ScrollGrid(scroll, new Vector2(196, 236), new Vector2(14, 16));
 
         // ---- prawa strona: szczegóły wybranej skrzynki
         const float cx = 460;
@@ -362,6 +393,11 @@ public static class SceneSetup
 
         ui.caseTitleText = Text(panel, "CaseTitleText", "Skrzynka", 36, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
         SetRect(ui.caseTitleText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 310), new Vector2(600, 100));
+
+        Transform caseImgBg = Child(panel, "CaseImageBg");
+        SetRect(caseImgBg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 90), new Vector2(560, 360));
+        Img(caseImgBg, Color.white, tileSprite).raycastTarget = false;
+        caseImgBg.SetSiblingIndex(1); // nad kartą, pod obrazkiem
 
         Transform caseImg = Child(panel, "CaseImage");
         SetRect(caseImg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 90), new Vector2(460, 340));
@@ -403,7 +439,7 @@ public static class SceneSetup
         RectTransform scrollRt = (RectTransform)scroll;
         scrollRt.offsetMin = new Vector2(40, 30);
         scrollRt.offsetMax = new Vector2(-40, -130);
-        ui.inventoryGrid = ScrollGrid(scroll, new Vector2(260, 210), new Vector2(18, 18));
+        ui.inventoryGrid = ScrollGrid(scroll, new Vector2(236, 250), new Vector2(18, 20));
     }
 
     private static void BuildMinigames(Transform panel, UIManager ui)
@@ -531,6 +567,11 @@ public static class SceneSetup
         SetRect(title.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(700, 50));
         ui.rewardTitleText = title;
 
+        Transform imageBg = Child(card, "RewardImageBg");
+        SetRect(imageBg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 130), new Vector2(620, 330));
+        Img(imageBg, Color.white, tileSprite).raycastTarget = false;
+        imageBg.SetSiblingIndex(0);
+
         Transform image = Child(card, "RewardImage");
         SetRect(image, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 130), new Vector2(520, 300));
         Image rewardImg = Img(image, Color.white);
@@ -576,7 +617,7 @@ public static class SceneSetup
     {
         Transform panel = Child(content, name);
         Stretch(panel);
-        Img(panel, BgColor);
+        Img(panel, new Color(0, 0, 0, 0)); // przezroczysty — widać gradient tła
 
         Transform oldBlur = panel.Find("BlurBackground");
         if (oldBlur != null) Object.DestroyImmediate(oldBlur.gameObject);
@@ -701,6 +742,103 @@ public static class SceneSetup
         return AssetDatabase.LoadAssetAtPath<Sprite>(path);
     }
 
+    // Pionowy gradient (góra -> dół) jako Sprite — tło ekranu i kafelków przedmiotów
+    private static Sprite GenerateGradient(string fileName, Color top, Color bottom)
+    {
+        const int w = 8, h = 256;
+        string path = GeneratedFolder + "/" + fileName;
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        Color32[] pixels = new Color32[w * h];
+        for (int y = 0; y < h; y++)
+        {
+            Color c = Color.Lerp(bottom, top, y / (h - 1f));
+            for (int x = 0; x < w; x++) pixels[y * w + x] = c;
+        }
+        tex.SetPixels32(pixels);
+        byte[] png = tex.EncodeToPNG();
+        Object.DestroyImmediate(tex);
+
+        if (!System.IO.File.Exists(path) || !System.IO.File.ReadAllBytes(path).SequenceEqual(png))
+        {
+            System.IO.File.WriteAllBytes(path, png);
+            AssetDatabase.ImportAsset(path);
+        }
+
+        TextureImporter importer = (TextureImporter)AssetImporter.GetAtPath(path);
+        if (importer.textureType != TextureImporterType.Sprite || importer.wrapMode != TextureWrapMode.Clamp)
+        {
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.mipmapEnabled = false;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    // Czcionka UI: Barlow Semi Condensed (licencja OFL, Assets/UI/Fonts/OFL.txt) — wąska, kanciasta.
+    // Tworzy dynamiczne fonty TMP z plików .ttf (Medium = zwykły, Bold = pogrubiony przez fontWeightTable),
+    // z LiberationSans jako fallbackiem dla brakujących znaków.
+    private static TMP_FontAsset EnsureUiFont()
+    {
+        TMP_FontAsset regular = LoadOrCreateFontAsset("BarlowSemiCondensed-Medium");
+        TMP_FontAsset bold = LoadOrCreateFontAsset("BarlowSemiCondensed-Bold");
+        if (regular == null) return TMP_Settings.defaultFontAsset;
+
+        TMP_FontWeightPair[] weights = regular.fontWeightTable;
+        if (bold != null && weights != null && weights.Length > 7 && weights[7].regularTypeface != bold)
+        {
+            weights[7].regularTypeface = bold; // FontStyles.Bold = waga 700
+            EditorUtility.SetDirty(regular);
+        }
+
+        TMP_FontAsset fallback = TMP_Settings.defaultFontAsset;
+        foreach (TMP_FontAsset fa in new[] { regular, bold })
+        {
+            if (fa == null || fallback == null || fa == fallback) continue;
+            if (fa.fallbackFontAssetTable == null) fa.fallbackFontAssetTable = new List<TMP_FontAsset>();
+            if (!fa.fallbackFontAssetTable.Contains(fallback))
+            {
+                fa.fallbackFontAssetTable.Add(fallback);
+                EditorUtility.SetDirty(fa);
+            }
+        }
+
+        AssetDatabase.SaveAssets();
+        return regular;
+    }
+
+    private static TMP_FontAsset LoadOrCreateFontAsset(string fileName)
+    {
+        string assetPath = $"{FontFolder}/{fileName} SDF.asset";
+        TMP_FontAsset existing = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(assetPath);
+        if (existing != null) return existing;
+
+        Font source = AssetDatabase.LoadAssetAtPath<Font>($"{FontFolder}/{fileName}.ttf");
+        if (source == null)
+        {
+            Debug.LogWarning($"[SceneSetup] Brak czcionki {FontFolder}/{fileName}.ttf — zostaje domyślna.");
+            return null;
+        }
+
+        TMP_FontAsset fa = TMP_FontAsset.CreateFontAsset(source, 90, 9, GlyphRenderMode.SDFAA, 1024, 1024, AtlasPopulationMode.Dynamic, true);
+        fa.name = fileName + " SDF";
+        AssetDatabase.CreateAsset(fa, assetPath);
+        fa.material.name = fileName + " SDF Material";
+        AssetDatabase.AddObjectToAsset(fa.material, fa);
+        fa.atlasTextures[0].name = fileName + " SDF Atlas";
+        AssetDatabase.AddObjectToAsset(fa.atlasTextures[0], fa);
+
+        // Od razu wypełniamy atlas znakami używanymi w grze (reszta doda się dynamicznie)
+        fa.TryAddCharacters(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" +
+                            "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ™★→–—…", out _);
+        EditorUtility.SetDirty(fa);
+        AssetDatabase.SaveAssets();
+        return fa;
+    }
+
     private static void Header(Transform panel, string title)
     {
         TextMeshProUGUI header = Text(panel, "HeaderText", title, 46, TextAlignmentOptions.Left, Color.white, FontStyles.Bold);
@@ -746,7 +884,7 @@ public static class SceneSetup
     {
         Transform t = Child(parent, name);
         TextMeshProUGUI tmp = Comp<TextMeshProUGUI>(t.gameObject);
-        if (tmp.font == null) tmp.font = TMP_Settings.defaultFontAsset;
+        tmp.font = uiFont != null ? uiFont : TMP_Settings.defaultFontAsset;
         tmp.fontSharedMaterial = tmp.font.material; // bez kopii materiału — kolor napisu ustawia tylko tmp.color
         tmp.text = text;
         tmp.fontSize = size;

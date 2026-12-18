@@ -264,6 +264,30 @@ public class InventoryAndSaveManager : MonoBehaviour
                 item.baseSkin.rarity = fresh.rarity;
             }
         }
+        RepriceInventory();
+    }
+
+    // Wartość przedmiotów w ekwipunku podąża za cenami z rynku (jak w CS2) — wołane po aktualizacji cen
+    public void RepriceInventory()
+    {
+        if (databaseManager == null || databaseManager.loadedDatabase == null || playerInventory.Count == 0) return;
+
+        Dictionary<string, float> basePrices = new Dictionary<string, float>();
+        foreach (WeaponCase c in databaseManager.loadedDatabase.cases)
+        {
+            foreach (WeaponSkin s in c.skins)
+            {
+                if (!basePrices.ContainsKey(s.name)) basePrices[s.name] = s.basePrice;
+            }
+        }
+
+        foreach (DroppedItem item in playerInventory)
+        {
+            if (item.baseSkin == null || !basePrices.TryGetValue(item.baseSkin.name, out float basePrice)) continue;
+            item.baseSkin.basePrice = basePrice;
+            item.finalPrice = CaseOpener.CalculatePrice(item.baseSkin, item.wear, item.isStatTrak);
+        }
+        OnInventoryChanged?.Invoke();
     }
 
     // Automatyczny zapis przy wyjściu z gry lub zminimalizowaniu jej na Androidzie
