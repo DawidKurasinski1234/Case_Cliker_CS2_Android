@@ -9,6 +9,19 @@ public class WeaponSkin
     public string rarity;
     public float basePrice;
     public string imageUrl;
+    public bool noWear;    // naklejka / naszywka / przypinka: bez stanu, floatu i StatTraka
+    public bool souvenir;  // skin z pakietu pamiątkowego: bez StatTraka, nie trafia do kontraktów
+
+    public bool CanBeStatTrak => !noWear && !souvenir;
+}
+
+// Kategorie pojemników (WeaponCase.category); pusta wartość = skrzynka z bronią
+public static class ContainerCategory
+{
+    public const string Case = "case";
+    public const string Capsule = "capsule";
+    public const string Pin = "pin";
+    public const string Souvenir = "souvenir";
 }
 
 [Serializable]
@@ -19,7 +32,11 @@ public class WeaponCase
     public float unlockCost;   // cena zakupu samej skrzynki (klucz kupuje się osobno — EconomyManager.keyPrice)
     public int requiredRank;   // indeks rangi (RankManager.RankNames), od której skrzynka jest dostępna
     public string imageUrl;    // ikona skrzynki z CDN Steama
+    public string category;    // ContainerCategory; puste = skrzynka z bronią
     public List<WeaponSkin> skins;
+
+    public string Category => string.IsNullOrEmpty(category) ? ContainerCategory.Case : category;
+    public bool NeedsKey => Category == ContainerCategory.Case; // jak w CS2: klucz tylko do skrzynek z bronią
 }
 
 [Serializable]

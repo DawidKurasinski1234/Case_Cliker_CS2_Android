@@ -266,6 +266,21 @@ public class EconomyManager : MonoBehaviour
         return false;
     }
 
+    // Zakup kluczy za saldo (sklep kluczy w zakładce Skrzynki)
+    public bool BuyKeys(int count)
+    {
+        if (count <= 0 || !SpendCredits(Math.Round(keyPrice * count, 2))) return false;
+        premiumKeys += count;
+        return true;
+    }
+
+    public int GetMaxAffordableKeys()
+    {
+        int n = (int)Math.Min(9999, Math.Floor(credits / keyPrice + 1e-9));
+        while (n > 0 && Math.Round(keyPrice * n, 2) > credits) n--;
+        return n;
+    }
+
     public void AddCredits(double amount)
     {
         credits = Math.Round(credits + amount, 4);

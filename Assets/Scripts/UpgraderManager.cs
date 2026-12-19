@@ -57,6 +57,7 @@ public class UpgraderManager : MonoBehaviour
     private static readonly string[] Wears = { "Factory New", "Minimal Wear", "Field-Tested", "Well-Worn", "Battle-Scarred" };
     private static readonly float[] WearMin = { 0.0001f, 0.07f, 0.15f, 0.38f, 0.45f };
     private static readonly float[] WearMax = { 0.0699f, 0.1499f, 0.3799f, 0.4499f, 0.9999f };
+    private static readonly string[] NoWear = { "" };
 
     [Range(0.5f, 1f)]
     public float rtp = 0.92f;
@@ -90,10 +91,12 @@ public class UpgraderManager : MonoBehaviour
         {
             foreach (WeaponSkin skin in c.skins)
             {
-                if (!seen.Add(skin.name)) continue; // noże powtarzają się w wielu skrzynkach
-                foreach (string wear in Wears)
+                if (!seen.Add(skin.name)) continue; // noże / naklejki powtarzają się w wielu pojemnikach
+                string[] wears = skin.noWear ? NoWear : Wears;
+                int stVariants = skin.CanBeStatTrak ? 2 : 1;
+                foreach (string wear in wears)
                 {
-                    for (int st = 0; st < 2; st++)
+                    for (int st = 0; st < stVariants; st++)
                     {
                         float price = CaseOpener.CalculatePrice(skin, wear, st == 1);
                         if (price < minimum) continue;
@@ -133,7 +136,8 @@ public class UpgraderManager : MonoBehaviour
         if (won)
         {
             int w = Array.IndexOf(Wears, target.wear);
-            float floatValue = w >= 0 ? Random.Range(WearMin[w], WearMax[w]) : Random.Range(0.0001f, 0.9999f);
+            float floatValue = target.skin.noWear ? 0f
+                : w >= 0 ? Random.Range(WearMin[w], WearMax[w]) : Random.Range(0.0001f, 0.9999f);
             reward = new DroppedItem
             {
                 uniqueId = Guid.NewGuid().ToString(),

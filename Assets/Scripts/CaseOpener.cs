@@ -62,7 +62,8 @@ public class CaseOpener : MonoBehaviour
         List<WeaponCase> cases = AllCases;
         if (cases == null) return null;
 
-        List<WeaponCase> unlocked = cases.Where(IsUnlocked).ToList();
+        // Z klikania wypadają tylko skrzynki z bronią (kapsułki, przypinki i pamiątki się kupuje)
+        List<WeaponCase> unlocked = cases.Where(c => c.NeedsKey && IsUnlocked(c)).ToList();
         if (unlocked.Count == 0) return null;
 
         WeaponCase dropped = unlocked[Random.Range(0, unlocked.Count)];
@@ -201,7 +202,7 @@ public class CaseOpener : MonoBehaviour
             error = "Nie masz tej skrzynki — kup ją albo zdobądź z klikania!";
             return null;
         }
-        if (!economyManager.SpendKey() && !economyManager.SpendCredits(economyManager.keyPrice))
+        if (targetCase.NeedsKey && !economyManager.SpendKey() && !economyManager.SpendCredits(economyManager.keyPrice))
         {
             error = $"Brak klucza i za mało kredytów (klucz: ${economyManager.keyPrice:F2})";
             return null;
@@ -221,7 +222,7 @@ public class CaseOpener : MonoBehaviour
     // i do wypełnienia paska ruletki (te same szanse co prawdziwy drop).
     public WeaponSkin RollSkin(WeaponCase targetCase)
     {
-        string rolledRarity = RollRarity();
+        string rolledRarity = targetCase.NeedsKey ? RollRarity() : RollTier(targetCase);
         List<WeaponSkin> matchingSkins = targetCase.skins.Where(s => s.rarity == rolledRarity).ToList();
 
         if (matchingSkins.Count == 0)
@@ -235,10 +236,11 @@ public class CaseOpener : MonoBehaviour
     public DroppedItem OpenCase(WeaponCase targetCase)
     {
         WeaponSkin selectedSkin = RollSkin(targetCase);
-        bool isStatTrak = Random.value <= 0.10f;
+        bool isStatTrak = selectedSkin.CanBeStatTrak && Random.value <= 0.10f;
 
-        float floatVal = Random.Range(0.0001f, 0.9999f);
-        string wearName = GetWearName(floatVal);
+        // Naklejki, naszywki i przypinki nie mają stanu ani floatu
+        float floatVal = selectedSkin.noWear ? 0f : Random.Range(0.0001f, 0.9999f);
+        string wearName = selectedSkin.noWear ? "" : GetWearName(floatVal);
 
         return new DroppedItem
         {
@@ -256,8 +258,9 @@ public class CaseOpener : MonoBehaviour
     // Używane przy dropie i przy przeliczaniu ekwipunku po aktualizacji cen.
     public static float CalculatePrice(WeaponSkin skin, string wear, bool isStatTrak)
     {
+        if (skin.noWear) return (float)Math.Round(skin.basePrice, 2);
         float price = skin.basePrice * GetWearPriceMultiplier(wear);
-        if (isStatTrak) price *= StatTrakMultiplier;
+        if (isStatTrak && skin.CanBeStatTrak) price *= StatTrakMultiplier;
         return (float)Math.Round(price, 2);
     }
 
@@ -289,6 +292,33 @@ public class CaseOpener : MonoBehaviour
             if (roll < threshold) return RareNames[i];
         }
         return "Mil-Spec";
+    }
+
+    // Kapsułki, przypinki, pamiątki: najniższa rzadkość w pojemniku ma wagę 1, każda kolejna 5x mniejszą
+    // (jak w CS2: 80% / 16% / 3.2% / 0.64% ...). Szczęście mnoży wagi wszystkiego powyżej najniższej rzadkości.
+    private static readonly string[] TierOrder = { "Consumer", "Industrial", "Mil-Spec", "Restricted", "Classified", "Covert", "Gold" };
+
+    private string RollTier(WeaponCase targetCase)
+    {
+        float mult = economyManager != null ? economyManager.GetLuckMultiplier(economyManager.luckLevel) : 1f;
+        List<string> present = TierOrder.Where(t => targetCase.skins.Any(s => s.rarity == t)).ToList();
+        if (present.Count == 0) return null;
+
+        float[] weights = new float[present.Count];
+        float total = 0f;
+        for (int i = 0; i < present.Count; i++)
+        {
+            weights[i] = Mathf.Pow(5f, -i) * (i > 0 ? mult : 1f);
+            total += weights[i];
+        }
+
+        float roll = Random.Range(0f, total);
+        for (int i = present.Count - 1; i > 0; i--)
+        {
+            if (roll < weights[i]) return present[i];
+            roll -= weights[i];
+        }
+        return present[0];
     }
 
     public static string GetWearName(float f)

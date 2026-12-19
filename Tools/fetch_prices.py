@@ -1,7 +1,7 @@
-"""Pobiera ceny z oficjalnego rynku Steam (Community Market, priceoverview) dla skinów i skrzynek z items_db.json
+"""Pobiera ceny z oficjalnego rynku Steam (Community Market, priceoverview) dla przedmiotów i pojemników z items_db.json
 i zapisuje kompaktowy zrzut prices.json, który gra pobiera raz dziennie.
 
-Uruchamiany codziennie przez GitHub Actions (.github/workflows/update-prices.yml), wynik ląduje na gałęzi `prices`.
+Uruchamiany 4 razy na dobę przez GitHub Actions (.github/workflows/update-prices.yml), wynik ląduje na gałęzi `prices`.
 Można też ręcznie:
     python Tools/fetch_prices.py --db Assets/Resources/items_db.json --prev prev.json --out prices.json
 
@@ -65,9 +65,10 @@ def price_overview(hash_name):
     return parse_money(data.get("median_price")) or parse_money(data.get("lowest_price"))
 
 
-def candidates(name, is_case):
+def candidates(name, flat):
     """Kolejne market_hash_name do sprawdzenia + mnożnik przeliczenia na cenę odniesienia (FT)."""
-    if is_case or (name.startswith("★") and "|" not in name):  # skrzynka albo nóż "vanilla" (bez stanu)
+    # pojemnik, naklejka / naszywka / przypinka (noWear) albo nóż "vanilla" — bez stanu
+    if flat or (name.startswith("★") and "|" not in name):
         return [(name, 1.0)]
     return [(f"{name} ({wear})", WEAR_MULT[wear]) for wear in WEAR_ORDER]
 
@@ -85,11 +86,11 @@ def main():
     with open(args.db, encoding="utf-8") as f:
         db = json.load(f)
 
-    targets = {}  # nazwa -> czy skrzynka
+    targets = {}  # nazwa -> czy przedmiot bez stanu (pojemnik, naklejka, naszywka, przypinka)
     for case in db["cases"]:
         targets[case["name"]] = True
         for skin in case["skins"]:
-            targets.setdefault(skin["name"], False)
+            targets.setdefault(skin["name"], bool(skin.get("noWear")))
 
     prev = {}
     if args.prev:
@@ -159,6 +160,8 @@ def main():
     prices = {v["n"]: v["p"] for v in items}
     rtps = []
     for case in db["cases"]:
+        if case.get("category", "case") != "case":
+            continue  # podgląd RTP tylko dla skrzynek z bronią (klucz + skrzynka)
         ev = 0.0
         for rarity, odds in ODDS.items():
             pool = [prices.get(s["name"], s["basePrice"]) for s in case["skins"] if s["rarity"] == rarity]

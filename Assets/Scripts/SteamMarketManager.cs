@@ -40,7 +40,7 @@ public class SteamMarketManager : MonoBehaviour
 
     private const string PricesCacheFile = "steam_prices.json";
     private const string PricesFetchKey = "prices_last_fetch_unix";
-    private const string PrefetchDoneKey = "icons_prefetch_v1";
+    private const string PrefetchDoneKey = "icons_prefetch_v2"; // v2: kapsułki, przypinki, pamiątki (dociąga brakujące)
 
     private string iconCacheFolder;
     private string hdCacheFolder;

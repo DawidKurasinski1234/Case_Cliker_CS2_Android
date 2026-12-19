@@ -314,6 +314,20 @@ public static class SceneSetup
             ui.minigameButtons[i] = b;
         }
         switcher.gameObject.SetActive(false);
+
+        // ... a w Skrzynkach kategorie: co otwieramy (KLUCZE = sklep kluczy zamiast siatki i podglądu)
+        Transform cats = Child(hud, "CaseCategorySwitcher");
+        SetRect(cats, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(840, 70));
+        ui.caseCategorySwitcher = cats.gameObject;
+        string[] catLabels = { "SKRZYNKI", "KAPSUŁKI", "PRZYPINKI", "PAMIĄTKI", "KLUCZE" };
+        ui.caseCategoryButtons = new Button[catLabels.Length];
+        for (int i = 0; i < catLabels.Length; i++)
+        {
+            Button b = Btn(cats, "Cat" + i + "Btn", catLabels[i], ButtonColor, 22);
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340 + i * 170, 0), new Vector2(160, 62));
+            ui.caseCategoryButtons[i] = b;
+        }
+        cats.gameObject.SetActive(false);
     }
 
     private static void BuildClicker(Transform panel, UIManager ui)
@@ -397,7 +411,8 @@ public static class SceneSetup
     private static void BuildCases(Transform panel, UIManager ui)
     {
         // Stary układ (strzałki, osobny przycisk klucza) zastąpiony siatką skrzynek
-        foreach (string old in new[] { "PrevCaseBtn", "NextCaseBtn", "OpenCaseKeyBtn" })
+        foreach (string old in new[] { "PrevCaseBtn", "NextCaseBtn", "OpenCaseKeyBtn", "KeysBadge",
+                     "CatCasesBtn", "CatCapsulesBtn", "CatPinsBtn", "CatSouvenirsBtn", "CatKeysBtn" })
         {
             Transform t = panel.Find(old);
             if (t != null) Object.DestroyImmediate(t.gameObject);
@@ -405,19 +420,13 @@ public static class SceneSetup
 
         Header(panel, "SKRZYNKI");
 
-        // ---- licznik kluczy na środku górnej belki sekcji (wąski, żeby nie wchodził na kartę podglądu po prawej, x >= 140)
-        Transform keysBadge = Child(panel, "KeysBadge");
-        SetRect(keysBadge, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-20, -30), new Vector2(240, 58));
-        Img(keysBadge, SurfaceColor, roundedSprite, true).raycastTarget = false;
-        ui.keysText = Text(keysBadge, "KeysText", "KLUCZE: 0", 28, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
-        Stretch(ui.keysText.transform);
 
         // ---- lewa strona: przewijana siatka wszystkich skrzynek
         Transform scroll = Child(panel, "CaseScroll");
         SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
         RectTransform scrollRt = (RectTransform)scroll;
         scrollRt.offsetMin = new Vector2(40, 30);
-        scrollRt.offsetMax = new Vector2(-720, -110);
+        scrollRt.offsetMax = new Vector2(-720, -30); // kategorie są na górnym pasku — siatka zaczyna się wyżej
         ui.caseGrid = ScrollGrid(scroll, new Vector2(196, 236), new Vector2(14, 16));
 
         // ---- prawa strona: szczegóły wybranej skrzynki
@@ -465,6 +474,40 @@ public static class SceneSetup
 
         ui.openCaseBtn = Btn(panel, "OpenCaseBtn", "OTWÓRZ", GreenColor, 26);
         SetRect(ui.openCaseBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx + 202, -340), new Vector2(190, 110));
+
+        ui.caseBrowseObjects = new[]
+        {
+            scroll.gameObject, card.gameObject, ui.caseTitleText.gameObject, caseImgBg.gameObject, caseImg.gameObject,
+            ui.caseLockText.gameObject, ui.casePriceText.gameObject, ui.buyManyBtn.gameObject, ui.openManyBtn.gameObject,
+            ui.sellCaseBtn.gameObject, ui.buyCaseBtn.gameObject, ui.openCaseBtn.gameObject,
+        };
+
+        // ---- widok KLUCZE: liczba posiadanych kluczy i zakup za saldo
+        Transform keys = Child(panel, "KeysView");
+        Stretch(keys);
+        ui.keysView = keys.gameObject;
+
+        Transform keysCard = Child(keys, "KeysCard");
+        SetRect(keysCard, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -50), new Vector2(980, 620));
+        Img(keysCard, SurfaceColor, roundedSprite, true).raycastTarget = false;
+
+        ui.keysCountText = Text(keysCard, "KeysCountText", "", 110, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.keysCountText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -40), new Vector2(900, 200));
+
+        ui.keysInfoText = Text(keysCard, "KeysInfoText",
+            "Klucz otwiera jedną skrzynkę z bronią. Kapsułki, przypinki i pamiątki otwiera się bez klucza.\nBrak klucza przy otwieraniu skrzynki = automatyczny zakup za cenę klucza.",
+            24, TextAlignmentOptions.Center, MutedText);
+        SetRect(ui.keysInfoText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -260), new Vector2(900, 90));
+
+        string[] keyNames = { "BuyKey1Btn", "BuyKey5Btn", "BuyKey10Btn", "BuyKeyMaxBtn" };
+        ui.keyBuyButtons = new Button[keyNames.Length];
+        for (int i = 0; i < keyNames.Length; i++)
+        {
+            Button b = Btn(keysCard, keyNames[i], "", i == keyNames.Length - 1 ? GreenColor : ButtonColor, 30);
+            SetRect(b.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-345 + i * 230, 50), new Vector2(210, 120));
+            ui.keyBuyButtons[i] = b;
+        }
+        keys.gameObject.SetActive(false);
     }
 
     private static void BuildInventory(Transform panel, UIManager ui)

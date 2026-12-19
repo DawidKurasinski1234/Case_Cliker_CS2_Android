@@ -109,7 +109,14 @@ public class UIManager : MonoBehaviour
     public Button[] buyManyQtyButtons; // MIN, +1, +5, +10, +50, +100, MAX
     public Button buyManyConfirmBtn;
     public Button buyManyCancelBtn;
-    public TMP_Text keysText;   // licznik kluczy na środku sekcji skrzynek
+    [Header("Skrzynki: kategorie i sklep kluczy")]
+    public GameObject caseCategorySwitcher; // na górnym pasku, widoczny tylko w zakładce Skrzynki
+    public Button[] caseCategoryButtons;  // SKRZYNKI, KAPSUŁKI, PRZYPINKI, PAMIĄTKI, KLUCZE
+    public GameObject[] caseBrowseObjects; // siatka i karta podglądu — chowane w widoku KLUCZE
+    public GameObject keysView;
+    public TMP_Text keysCountText;
+    public TMP_Text keysInfoText;
+    public Button[] keyBuyButtons;        // +1, +5, +10, MAX
 
     [Header("Okienko dropu")]
     public GameObject rewardPopup;
@@ -305,6 +312,10 @@ public class UIManager : MonoBehaviour
             Hook(multiplierButtons[i], () => SelectMultiplier(index));
         }
         Hook(spinBtn, OnSpin);
+        if (caseCategoryButtons != null)
+            for (int i = 0; i < caseCategoryButtons.Length; i++) { int index = i; Hook(caseCategoryButtons[i], () => SelectCaseCategory(index)); }
+        if (keyBuyButtons != null)
+            for (int i = 0; i < keyBuyButtons.Length; i++) { int index = i; Hook(keyBuyButtons[i], () => OnBuyKeys(index)); }
         if (minigameButtons != null)
         {
             for (int i = 0; i < minigameButtons.Length; i++)
@@ -354,7 +365,7 @@ public class UIManager : MonoBehaviour
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
 
         ShowTab(0);
-        BuildCaseGrid();
+        SelectCaseCategory(0);
         RefreshCase();
         RefreshRank();
         RefreshInventory();
@@ -423,9 +434,10 @@ public class UIManager : MonoBehaviour
         if (comboText != null && comboText.gameObject.activeSelf != (index == TabClicker))
             comboText.gameObject.SetActive(index == TabClicker);
         if (minigameSwitcher != null) minigameSwitcher.SetActive(index == TabMinigames);
+        if (caseCategorySwitcher != null) caseCategorySwitcher.SetActive(index == TabCases);
         if (tabTitleText != null)
         {
-            bool showTitle = index != TabClicker && index != TabMinigames;
+            bool showTitle = index != TabClicker && index != TabMinigames && index != TabCases;
             tabTitleText.gameObject.SetActive(showTitle);
             if (showTitle) tabTitleText.text = index >= 0 && index < TabTitles.Length ? TabTitles[index] : "";
         }
@@ -476,7 +488,7 @@ public class UIManager : MonoBehaviour
         if (economy == null) return;
 
         SetText(creditsText, MoneyBalance(economy.credits - pendingPayout));
-        SetText(keysText, $"KLUCZE: <color=#E4AE39>{economy.premiumKeys}</color>");
+        if (keysView != null && keysView.activeInHierarchy) RefreshKeysView();
 
         if (downloadStatusText != null && market != null)
         {
@@ -639,7 +651,7 @@ public class UIManager : MonoBehaviour
         int available = 0;
         if (Cases != null) foreach (WeaponCase c in Cases) if (c.requiredRank == newRank) available++;
 
-        string extra = available > 0 ? $"   |   Skrzynki do odblokowania: {available}" : "";
+        string extra = available > 0 ? $"   |   Nowe pojemniki do odblokowania: {available}" : "";
         ShowToast($"AWANS: {RankManager.GetRankName(newRank)}!   +{Money(reward)}{extra}", GoldColor, 3.5f);
         RefreshRank();
         RefreshCaseTiles();
@@ -651,11 +663,74 @@ public class UIManager : MonoBehaviour
     private List<WeaponCase> Cases =>
         database != null && database.loadedDatabase != null ? database.loadedDatabase.cases : null;
 
+    // Kategorie zakładki Skrzynki (kolejność = caseCategoryButtons); null = sklep kluczy
+    private static readonly string[] CaseCategories =
+        { ContainerCategory.Case, ContainerCategory.Capsule, ContainerCategory.Pin, ContainerCategory.Souvenir, null };
+    private static readonly int[] KeyBuyAmounts = { 1, 5, 10, 0 }; // 0 = MAX
+    private int caseCategory;
+    private readonly int[] categorySelection = new int[5]; // zapamiętany wybór w każdej kategorii
+    private List<WeaponCase> categoryCases = new List<WeaponCase>();
+    private bool KeysCategory => CaseCategories[caseCategory] == null;
+
+    private void SelectCaseCategory(int index)
+    {
+        if (isRolling) return;
+        categorySelection[caseCategory] = currentCaseIndex;
+        caseCategory = Mathf.Clamp(index, 0, CaseCategories.Length - 1);
+        currentCaseIndex = categorySelection[caseCategory];
+        CloseBuyMany();
+
+        if (caseCategoryButtons != null)
+            for (int i = 0; i < caseCategoryButtons.Length; i++) SetSelected(caseCategoryButtons[i], i == caseCategory);
+
+        bool keys = KeysCategory;
+        if (caseBrowseObjects != null) foreach (GameObject go in caseBrowseObjects) if (go != null) go.SetActive(!keys);
+        if (keysView != null) keysView.SetActive(keys);
+
+        string category = CaseCategories[caseCategory];
+        categoryCases = keys || Cases == null ? new List<WeaponCase>() : Cases.Where(c => c.Category == category).ToList();
+        if (keys)
+        {
+            RefreshKeysView();
+            return;
+        }
+        BuildCaseGrid();
+        RefreshCase();
+    }
+
+    private void RefreshKeysView()
+    {
+        if (economy == null) return;
+        SetText(keysCountText, $"<size=55%><color=#AEB8C9>POSIADANE KLUCZE</color></size>\n<color=#E4AE39>{economy.premiumKeys}</color>");
+        int max = economy.GetMaxAffordableKeys();
+        if (keyBuyButtons == null) return;
+        for (int i = 0; i < keyBuyButtons.Length && i < KeyBuyAmounts.Length; i++)
+        {
+            int amount = KeyBuyAmounts[i] > 0 ? KeyBuyAmounts[i] : max;
+            if (keyBuyButtons[i] == null) continue;
+            keyBuyButtons[i].interactable = amount > 0 && amount <= max;
+            string label = KeyBuyAmounts[i] > 0 ? $"+{amount}" : $"MAX ({amount})";
+            SetButtonLabel(keyBuyButtons[i], $"{label}\n<size=75%>{Money(Math.Round(economy.keyPrice * amount, 2))}</size>");
+        }
+    }
+
+    private void OnBuyKeys(int buttonIndex)
+    {
+        int amount = KeyBuyAmounts[buttonIndex] > 0 ? KeyBuyAmounts[buttonIndex] : economy.GetMaxAffordableKeys();
+        if (amount > 0 && economy.BuyKeys(amount))
+        {
+            ShowToast($"Kupiono klucze: +{amount}", MoneyGreen);
+            RefreshHud();
+            RefreshKeysView();
+        }
+        else ShowToast("Za mało środków!", ErrorRed);
+    }
+
     private WeaponCase CurrentCase
     {
         get
         {
-            List<WeaponCase> cases = Cases;
+            List<WeaponCase> cases = categoryCases;
             if (cases == null || cases.Count == 0) return null;
             currentCaseIndex = Mathf.Clamp(currentCaseIndex, 0, cases.Count - 1);
             return cases[currentCaseIndex];
@@ -682,15 +757,16 @@ public class UIManager : MonoBehaviour
         ShowToast($"DROP!  +1 {c.name}", GoldColor);
     }
 
-    // Kafelki wszystkich skrzynek (budowane raz; potem odświeżane tylko liczniki i blokady)
+    // Kafelki pojemników wybranej kategorii (budowane przy zmianie kategorii; potem odświeżane tylko liczniki i blokady)
     private void BuildCaseGrid()
     {
-        if (caseGrid == null || Cases == null) return;
+        if (caseGrid == null) return;
 
         for (int i = caseGrid.childCount - 1; i >= 0; i--) Destroy(caseGrid.GetChild(i).gameObject);
         caseTiles.Clear();
 
-        for (int i = 0; i < Cases.Count; i++) caseTiles.Add(CreateCaseTile(Cases[i], i));
+        for (int i = 0; i < categoryCases.Count; i++) caseTiles.Add(CreateCaseTile(categoryCases[i], i));
+        caseGrid.anchoredPosition = Vector2.zero; // nowa kategoria od góry listy
         RefreshCaseTiles();
     }
 
@@ -782,6 +858,7 @@ public class UIManager : MonoBehaviour
     private void RefreshCase()
     {
         WeaponCase c = CurrentCase;
+        if (KeysCategory) return;
         if (c == null)
         {
             SetText(caseTitleText, "Brak skrzynek w bazie");
@@ -820,6 +897,7 @@ public class UIManager : MonoBehaviour
         bool unlocked = IsUnlocked(c);
         int owned = inventory.GetCaseCount(c.id);
         bool hasKey = economy.premiumKeys > 0;
+        bool needsKey = c.NeedsKey;
         double unlockPrice = caseOpener.GetUnlockPrice(c);
         double sellPrice = caseOpener.GetSellPrice(c);
 
@@ -837,15 +915,17 @@ public class UIManager : MonoBehaviour
         int openMany = GetOpenManyCount(c);
         if (openManyBtn != null) openManyBtn.interactable = openMany >= 2 && !isRolling;
         SetButtonLabel(openManyBtn, openMany >= 2 ? $"OTWÓRZ WIELE  ×{openMany}" : "OTWÓRZ WIELE");
-        if (openCaseBtn != null) openCaseBtn.interactable = owned > 0 && (hasKey || economy.credits >= economy.keyPrice);
+        if (openCaseBtn != null) openCaseBtn.interactable = owned > 0 && (!needsKey || hasKey || economy.credits >= economy.keyPrice);
 
         if (unlocked) SetButtonLabel(buyCaseBtn, $"KUP\n<size=80%>{Money(c.unlockCost)}</size>");
         else if (rankOk) SetButtonLabel(buyCaseBtn, $"ODBLOKUJ\n<size=80%>{Money(unlockPrice)}</size>");
         else SetButtonLabel(buyCaseBtn, "ZABLOKOWANE\n<size=80%>ranga</size>");
         SetButtonLabel(sellCaseBtn, $"SPRZEDAJ\n<size=80%>{Money(sellPrice)}</size>");
-        SetButtonLabel(openCaseBtn, hasKey
-            ? "OTWÓRZ\n<size=80%>użyj klucza</size>"
-            : $"OTWÓRZ\n<size=80%>+ klucz {Money(economy.keyPrice)}</size>");
+        SetButtonLabel(openCaseBtn, !needsKey
+            ? "OTWÓRZ\n<size=80%>bez klucza</size>"
+            : hasKey
+                ? $"OTWÓRZ\n<size=80%>klucz ({economy.premiumKeys})</size>"
+                : $"OTWÓRZ\n<size=80%>+ klucz {Money(economy.keyPrice)}</size>");
     }
 
     private void OnBuyCase()
@@ -923,6 +1003,7 @@ public class UIManager : MonoBehaviour
     private int GetOpenManyCount(WeaponCase c)
     {
         int owned = inventory.GetCaseCount(c.id);
+        if (!c.NeedsKey) return Mathf.Min(maxOpenAtOnce, owned);
         int affordable = economy.premiumKeys + (int)Math.Floor(economy.credits / economy.keyPrice + 1e-9);
         return Mathf.Min(maxOpenAtOnce, Mathf.Min(owned, affordable));
     }
@@ -1223,8 +1304,10 @@ public class UIManager : MonoBehaviour
         SetButtonLabel(rewardKeepBtn, fromInventory ? "ZAMKNIJ" : "ZACHOWAJ");
 
         SetText(rewardNameText, (item.isStatTrak ? "<color=#CF6A32>StatTrak™</color> " : "") + item.baseSkin.name);
-        SetText(rewardDetailsText,
-            $"{item.wear}   |   Float: {item.floatValue.ToString("F4", Inv)}   |   <color=#{ColorUtility.ToHtmlStringRGB(rarity)}>{item.baseSkin.rarity}</color>");
+        string rarityLabel = $"<color=#{ColorUtility.ToHtmlStringRGB(rarity)}>{RarityLabel(item.baseSkin)}</color>";
+        SetText(rewardDetailsText, item.baseSkin.noWear
+            ? rarityLabel
+            : $"{item.wear}   |   Float: {item.floatValue.ToString("F4", Inv)}   |   {rarityLabel}");
         SetText(rewardPriceText, Money(item.finalPrice));
         SetButtonLabel(rewardSellBtn, $"SPRZEDAJ  {Money(item.finalPrice)}");
 
@@ -2299,6 +2382,21 @@ public class UIManager : MonoBehaviour
     }
 
     // Oficjalna paleta rzadkości CS2
+    // Naklejki / naszywki / przypinki mają własne nazwy rzadkości (te same progi i kolory co broń)
+    public static string RarityLabel(WeaponSkin skin)
+    {
+        if (skin == null) return "";
+        if (!skin.noWear) return skin.rarity == "Gold" ? "Rzadki przedmiot" : skin.rarity;
+        switch (skin.rarity)
+        {
+            case "Mil-Spec": return "High Grade";
+            case "Restricted": return "Remarkable";
+            case "Classified": return "Exotic";
+            case "Covert": return "Extraordinary";
+            default: return skin.rarity;
+        }
+    }
+
     public static Color GetRarityColor(string rarity)
     {
         switch (rarity)

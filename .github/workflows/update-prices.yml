@@ -1,4 +1,4 @@
-# Codziennie pobiera ceny z rynku Steam (Tools/fetch_prices.py) i publikuje prices.json na gałęzi `prices`.
+# 4 razy na dobę pobiera ceny z rynku Steam (Tools/fetch_prices.py) i publikuje prices.json na gałęzi `prices`.
 # Gra pobiera stamtąd zrzut najwyżej raz na dobę:
 #   https://raw.githubusercontent.com/<repo>/prices/prices.json
 # Ręczne uruchomienie: GitHub -> Actions -> Update Steam prices -> Run workflow.
@@ -6,7 +6,9 @@ name: Update Steam prices
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    # ~12 tys. przedmiotów przy limicie Steama (~20 zapytań/min) — co 6 h kolejna porcja (aktualizacja krocząca),
+    # pełny obieg zajmuje kilka dni
+    - cron: "0 3,9,15,21 * * *"
   workflow_dispatch:
 
 permissions:

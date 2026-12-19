@@ -54,10 +54,11 @@ public class TradeUpManager : MonoBehaviour
     public bool IsTradeable(DroppedItem item)
     {
         if (item == null || item.baseSkin == null) return false;
+        if (item.baseSkin.noWear || item.baseSkin.souvenir) return false; // naklejki, przypinki, pamiątki — jak w CS2
         string next = NextRarity(item.baseSkin.rarity);
         if (next == null) return false;
         WeaponCase source = CaseOf(item);
-        return source != null && source.skins.Any(s => s.rarity == next);
+        return source != null && source.NeedsKey && source.skins.Any(s => s.rarity == next);
     }
 
     // Czy można dodać przedmiot do obecnego wkładu (pusty powód = tak)
