@@ -11,14 +11,16 @@ public class WeaponSkin
     public string imageUrl;
     public bool noWear;    // naklejka / naszywka / przypinka: bez stanu, floatu i StatTraka
     public bool souvenir;  // skin z pakietu pamiątkowego: bez StatTraka, nie trafia do kontraktów
+    public bool noStatTrak; // skin z kolekcji mapy / operacji: bez StatTraka (do kontraktów może trafić)
 
-    public bool CanBeStatTrak => !noWear && !souvenir;
+    public bool CanBeStatTrak => !noWear && !souvenir && !noStatTrak;
 }
 
 // Kategorie pojemników (WeaponCase.category); pusta wartość = skrzynka z bronią
 public static class ContainerCategory
 {
     public const string Case = "case";
+    public const string Collection = "collection"; // kolekcje map i operacji (Gods and Monsters, Dust 2...)
     public const string Capsule = "capsule";
     public const string Pin = "pin";
     public const string Souvenir = "souvenir";

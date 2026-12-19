@@ -40,6 +40,7 @@ public static class SceneSetup
     private const string FontFolder = "Assets/UI/Fonts";
     private static TMP_FontAsset uiFont;
     private static Sprite tileSprite;
+    private static Sprite starSprite;
     private static Sprite bgSprite;
     private static Sprite shadeSprite;
 
@@ -63,6 +64,7 @@ public static class SceneSetup
         tileSprite = GenerateGradient("TileGradient.png", TileTop, TileBottom);
         bgSprite = GenerateGradient("BgGradient.png", BgTop, BgBottom);
         shadeSprite = GenerateGradient("ShadeGradient.png", Color.white, new Color(0.58f, 0.58f, 0.58f, 1f)); // do kafelków w kolorze rzadkości
+        starSprite = GenerateStar("RareStar.png", 256); // ikona rzadkiego przedmiotu (nóż / rękawice) w ruletce
 
         ConfigurePlayerSettings();
         EnsureBrightFontMaterial();
@@ -136,6 +138,7 @@ public static class SceneSetup
         ui.cardSprite = roundedSprite;
         ui.tileSprite = tileSprite;
         ui.shadeSprite = shadeSprite;
+        ui.rareStarSprite = starSprite;
         ui.uiFont = uiFont;
         ui.tabNormalColor = TabColor;
         ui.tabActiveColor = ActiveColor;
@@ -317,14 +320,14 @@ public static class SceneSetup
 
         // ... a w Skrzynkach kategorie: co otwieramy (KLUCZE = sklep kluczy zamiast siatki i podglądu)
         Transform cats = Child(hud, "CaseCategorySwitcher");
-        SetRect(cats, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(840, 70));
+        SetRect(cats, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(920, 70));
         ui.caseCategorySwitcher = cats.gameObject;
-        string[] catLabels = { "SKRZYNKI", "KAPSUŁKI", "PRZYPINKI", "PAMIĄTKI", "KLUCZE" };
+        string[] catLabels = { "SKRZYNKI", "KOLEKCJE", "KAPSUŁKI", "PRZYPINKI", "PAMIĄTKI", "KLUCZE" };
         ui.caseCategoryButtons = new Button[catLabels.Length];
         for (int i = 0; i < catLabels.Length; i++)
         {
             Button b = Btn(cats, "Cat" + i + "Btn", catLabels[i], ButtonColor, 22);
-            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340 + i * 170, 0), new Vector2(160, 62));
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-387.5f + i * 155, 0), new Vector2(145, 62));
             ui.caseCategoryButtons[i] = b;
         }
         cats.gameObject.SetActive(false);
@@ -495,7 +498,7 @@ public static class SceneSetup
         SetRect(ui.keysCountText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -40), new Vector2(900, 200));
 
         ui.keysInfoText = Text(keysCard, "KeysInfoText",
-            "Klucz otwiera jedną skrzynkę z bronią. Kapsułki, przypinki i pamiątki otwiera się bez klucza.\nBrak klucza przy otwieraniu skrzynki = automatyczny zakup za cenę klucza.",
+            "Klucz otwiera jedną skrzynkę z bronią. Kolekcje, kapsułki, przypinki i pamiątki otwiera się bez klucza.\nBrak klucza przy otwieraniu skrzynki = automatyczny zakup za cenę klucza.",
             24, TextAlignmentOptions.Center, MutedText);
         SetRect(ui.keysInfoText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -260), new Vector2(900, 90));
 
@@ -1125,6 +1128,68 @@ public static class SceneSetup
         if (dirty) importer.SaveAndReimport();
 
         return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    // Biała pięcioramienna gwiazda (wygładzona supersamplingiem 4x4) — kolorowana w runtime
+    private static Sprite GenerateStar(string fileName, int size)
+    {
+        string path = GeneratedFolder + "/" + fileName;
+        if (!System.IO.File.Exists(path))
+        {
+            Vector2[] poly = new Vector2[10];
+            float outer = size * 0.47f, inner = outer * 0.40f;
+            Vector2 c = new Vector2(size / 2f, size / 2f - size * 0.02f);
+            for (int i = 0; i < 10; i++)
+            {
+                float ang = Mathf.PI / 2f + i * Mathf.PI / 5f; // pierwszy wierzchołek u góry
+                float r = i % 2 == 0 ? outer : inner;
+                poly[i] = c + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * r;
+            }
+
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            Color32[] pixels = new Color32[size * size];
+            const int ss = 4;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int hits = 0;
+                    for (int sy = 0; sy < ss; sy++)
+                        for (int sx = 0; sx < ss; sx++)
+                            if (InsidePolygon(poly, new Vector2(x + (sx + 0.5f) / ss, y + (sy + 0.5f) / ss))) hits++;
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)(hits * 255 / (ss * ss)));
+                }
+            }
+            tex.SetPixels32(pixels);
+            System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(path);
+        }
+
+        TextureImporter importer = (TextureImporter)AssetImporter.GetAtPath(path);
+        if (importer.textureType != TextureImporterType.Sprite)
+        {
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.mipmapEnabled = false;
+            importer.alphaIsTransparency = true;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    private static bool InsidePolygon(Vector2[] poly, Vector2 p)
+    {
+        bool inside = false;
+        for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+        {
+            if ((poly[i].y > p.y) != (poly[j].y > p.y) &&
+                p.x < (poly[j].x - poly[i].x) * (p.y - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x)
+                inside = !inside;
+        }
+        return inside;
     }
 
     // Pionowy gradient (góra -> dół) jako Sprite — tło ekranu i kafelków przedmiotów

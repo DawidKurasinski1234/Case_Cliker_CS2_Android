@@ -355,6 +355,7 @@ public class InventoryAndSaveManager : MonoBehaviour
                 item.baseSkin.rarity = fresh.rarity;
                 item.baseSkin.noWear = fresh.noWear;
                 item.baseSkin.souvenir = fresh.souvenir;
+                item.baseSkin.noStatTrak = fresh.noStatTrak;
             }
         }
         RepriceInventory();

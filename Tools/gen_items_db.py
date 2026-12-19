@@ -1,9 +1,12 @@
 # Generator Assets/Resources/items_db.json z ByMykel CSGO-API (crates.json)
 # Użycie: curl -sLo crates.json https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/crates.json
-#         python Tools/gen_items_db.py crates.json Assets/Resources/items_db.json
+#         curl -sLo collections.json https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/collections.json
+#         python Tools/gen_items_db.py crates.json Assets/Resources/items_db.json collections.json
 #
 # Kategorie pojemników (WeaponCase.category):
-#   case     — skrzynki z bronią (otwarcie wymaga klucza), noże/rękawice = "Gold"
+#   case       — skrzynki z bronią (otwarcie wymaga klucza), noże/rękawice = "Gold"
+#   collection — kolekcje map i operacji (Gods and Monsters, Dust 2...) jako pojemnik bez klucza;
+#                skiny bez StatTraka (noStatTrak), mogą trafić do kontraktów
 #   pin      — kapsułki przypinek
 #   souvenir — pakiety pamiątkowe (skiny "Souvenir", bez StatTrak, rzadkości od Consumer do Covert)
 #   capsule  — kapsułki z naklejkami, autografami i naszywkami
@@ -15,12 +18,13 @@ import json, sys, hashlib, re
 
 crates = json.load(open(sys.argv[1], encoding='utf-8'))
 out_path = sys.argv[2]
+collections = json.load(open(sys.argv[3], encoding='utf-8')) if len(sys.argv) > 3 else []
 
 IMG_PREFIX = 'https://community.akamai.steamstatic.com/economy/image/'
 TYPES = {'Case': 'case', 'Pins': 'pin', 'Souvenir': 'souvenir', 'Souvenir Highlight': 'souvenir',
          'Sticker Capsule': 'capsule', 'Autograph Capsule': 'capsule', 'Patch Capsule': 'capsule'}
-CATEGORY_ORDER = ['case', 'pin', 'souvenir', 'capsule']   # kolejność w pliku = kolejność wstępnego pobierania ikon
-START_FREE = {'case': 4, 'pin': 1, 'souvenir': 4, 'capsule': 6}  # darmowe (ranga 0) w każdej kategorii
+CATEGORY_ORDER = ['case', 'collection', 'pin', 'souvenir', 'capsule']  # kolejność w pliku = kolejność pobierania ikon
+START_FREE = {'case': 4, 'collection': 3, 'pin': 1, 'souvenir': 4, 'capsule': 6}  # darmowe (ranga 0) w każdej kategorii
 
 WEAPON_RARITY = {'rarity_common_weapon': 'Consumer', 'rarity_uncommon_weapon': 'Industrial',
                  'rarity_rare_weapon': 'Mil-Spec', 'rarity_mythical_weapon': 'Restricted',
@@ -84,10 +88,21 @@ def item_name(category, s):
     return s['name']
 
 
+# Kolekcje map / operacji: tylko skiny broni, poza kolekcjami skrzynek; min. 3 skiny
+case_skins = {s['name'] for c in crates if c.get('type') == 'Case' for s in c['contains']}
+map_collections = []
+for col in collections:
+    items = col.get('contains') or []
+    if len(items) < 3 or not all(s['id'].startswith('skin-') for s in items): continue
+    if col['name'] == 'Limited Edition Item': continue  # zbiór pojedynczych przedmiotów, nie kolekcja
+    if any(s['name'] in case_skins for s in items): continue
+    map_collections.append(dict(name=col['name'], image=col.get('image') or '', contains=items, contains_rare=[],
+                                def_index=(col.get('release_date') or '0000-00-00').replace('-', '')))
+
 out = {'cases': []}
 used_ids = set()
 for category in CATEGORY_ORDER:
-    group = [c for c in crates if TYPES.get(c.get('type')) == category]
+    group = map_collections if category == 'collection' else [c for c in crates if TYPES.get(c.get('type')) == category]
     if category == 'case':
         group.sort(key=lambda c: (c.get('first_sale_date') or '0000'), reverse=True)  # najnowsze najpierw (jak dotąd)
     else:
@@ -122,7 +137,7 @@ for category in CATEGORY_ORDER:
             for s in c['contains'] + c['contains_rare']:
                 name = item_name(category, s)
                 if name in seen: continue
-                if category == 'souvenir':
+                if category in ('souvenir', 'collection'):
                     r = WEAPON_RARITY.get(s['rarity']['id']); ranges = SOUVENIR_RANGES
                 else:
                     r = ITEM_RARITY.get(s['rarity']['id'])
@@ -131,6 +146,7 @@ for category in CATEGORY_ORDER:
                 seen.add(name)
                 entry = dict(id=s['id'], name=name, rarity=r, basePrice=price(name, r, 1.0, ranges), imageUrl=img(s['image']))
                 if category == 'souvenir': entry['souvenir'] = True
+                elif category == 'collection': entry['noStatTrak'] = True
                 else: entry['noWear'] = True
                 skins.append(entry)
             if not skins: continue
@@ -139,7 +155,7 @@ for category in CATEGORY_ORDER:
             for r, p in odds.items():
                 g = [s['basePrice'] for s in skins if s['rarity'] == r]
                 ev += p * sum(g) / len(g)
-            if category == 'souvenir': ev *= WEAR_AVG
+            if category in ('souvenir', 'collection'): ev *= WEAR_AVG
             cost = round(max(0.10, ev / RTP), 2)
 
         cid = slug(c['name'])

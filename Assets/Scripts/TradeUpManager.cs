@@ -18,6 +18,8 @@ public class TradeUpManager : MonoBehaviour
 
     [Header("XP za kontrakt (wg rzadkości wkładu: Mil-Spec, Restricted, Classified, Covert)")]
     public int[] xpByInputTier = { 5, 7, 10, 10 };
+    [Tooltip("XP za kontrakt z przedmiotów Consumer / Industrial (kolekcje map)")]
+    public int xpLowTier = 3;
 
     public static readonly string[] TradeableRarities = { "Mil-Spec", "Restricted", "Classified", "Covert" };
 
@@ -37,6 +39,8 @@ public class TradeUpManager : MonoBehaviour
     {
         switch (rarity)
         {
+            case "Consumer": return "Industrial";
+            case "Industrial": return "Mil-Spec";
             case "Mil-Spec": return "Restricted";
             case "Restricted": return "Classified";
             case "Classified": return "Covert";
@@ -58,7 +62,9 @@ public class TradeUpManager : MonoBehaviour
         string next = NextRarity(item.baseSkin.rarity);
         if (next == null) return false;
         WeaponCase source = CaseOf(item);
-        return source != null && source.NeedsKey && source.skins.Any(s => s.rarity == next);
+        // Kontrakty jak w CS2: skiny ze skrzynek i z kolekcji map / operacji
+        bool tradeableSource = source != null && (source.NeedsKey || source.Category == ContainerCategory.Collection);
+        return tradeableSource && source.skins.Any(s => s.rarity == next);
     }
 
     // Czy można dodać przedmiot do obecnego wkładu (pusty powód = tak)
@@ -83,7 +89,9 @@ public class TradeUpManager : MonoBehaviour
     public int GetXpReward(List<DroppedItem> contract)
     {
         if (contract.Count == 0) return 0;
-        int tier = Array.IndexOf(TradeableRarities, contract[0].baseSkin.rarity);
+        string rarity = contract[0].baseSkin.rarity;
+        if (rarity == "Consumer" || rarity == "Industrial") return xpLowTier;
+        int tier = Array.IndexOf(TradeableRarities, rarity);
         return tier >= 0 && tier < xpByInputTier.Length ? xpByInputTier[tier] : 0;
     }
 

@@ -40,7 +40,7 @@ public class SteamMarketManager : MonoBehaviour
 
     private const string PricesCacheFile = "steam_prices.json";
     private const string PricesFetchKey = "prices_last_fetch_unix";
-    private const string PrefetchDoneKey = "icons_prefetch_v2"; // v2: kapsułki, przypinki, pamiątki (dociąga brakujące)
+    private const string PrefetchDoneKey = "icons_prefetch_v3"; // v3: + kolekcje map (dociąga brakujące)
 
     private string iconCacheFolder;
     private string hdCacheFolder;
@@ -216,6 +216,8 @@ public class SteamMarketManager : MonoBehaviour
 
     private string SizedUrl(string imageUrl)
     {
+        // Sufiks rozmiaru rozumie tylko CDN Steama (economy/image); inne obrazki (np. z GitHuba) pobieramy bez zmian
+        if (!imageUrl.Contains("/economy/image/")) return imageUrl;
         return imageUrl.TrimEnd('/') + $"/{iconSize}fx{iconSize}f";
     }
 

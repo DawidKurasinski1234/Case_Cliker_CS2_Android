@@ -96,6 +96,7 @@ public class UIManager : MonoBehaviour
     [Header("Ruletka otwierania skrzynki (jak w CS2)")]
     public GameObject roulettePopup;
     public RectTransform rouletteLanesRoot; // paski ruletki (1 albo do 5 naraz) budowane w runtime
+    public Sprite rareStarSprite;           // gwiazda na kafelku rzadkiego przedmiotu w ruletce
     public Sprite shadeSprite;              // biały gradient — kafelki w pełnym kolorze rzadkości
     public TMP_Text rouletteTitleText;
     public Button rouletteSkipBtn;        // cały ekran — dotknięcie pomija animację
@@ -111,7 +112,7 @@ public class UIManager : MonoBehaviour
     public Button buyManyCancelBtn;
     [Header("Skrzynki: kategorie i sklep kluczy")]
     public GameObject caseCategorySwitcher; // na górnym pasku, widoczny tylko w zakładce Skrzynki
-    public Button[] caseCategoryButtons;  // SKRZYNKI, KAPSUŁKI, PRZYPINKI, PAMIĄTKI, KLUCZE
+    public Button[] caseCategoryButtons;  // SKRZYNKI, KOLEKCJE, KAPSUŁKI, PRZYPINKI, PAMIĄTKI, KLUCZE
     public GameObject[] caseBrowseObjects; // siatka i karta podglądu — chowane w widoku KLUCZE
     public GameObject keysView;
     public TMP_Text keysCountText;
@@ -665,10 +666,10 @@ public class UIManager : MonoBehaviour
 
     // Kategorie zakładki Skrzynki (kolejność = caseCategoryButtons); null = sklep kluczy
     private static readonly string[] CaseCategories =
-        { ContainerCategory.Case, ContainerCategory.Capsule, ContainerCategory.Pin, ContainerCategory.Souvenir, null };
+        { ContainerCategory.Case, ContainerCategory.Collection, ContainerCategory.Capsule, ContainerCategory.Pin, ContainerCategory.Souvenir, null };
     private static readonly int[] KeyBuyAmounts = { 1, 5, 10, 0 }; // 0 = MAX
     private int caseCategory;
-    private readonly int[] categorySelection = new int[5]; // zapamiętany wybór w każdej kategorii
+    private readonly int[] categorySelection = new int[6]; // zapamiętany wybór w każdej kategorii
     private List<WeaponCase> categoryCases = new List<WeaponCase>();
     private bool KeysCategory => CaseCategories[caseCategory] == null;
 
@@ -1157,7 +1158,20 @@ public class UIManager : MonoBehaviour
         outline.effectColor = new Color(0f, 0f, 0f, 0.5f);
         outline.effectDistance = new Vector2(1f, -1f);
 
-        if (rareSpecial)
+        if (rareSpecial && rareStarSprite != null)
+        {
+            // Rzadki przedmiot (nóż / rękawice) zakryty do końca losowania: jasna gwiazda z cieniem na złotym tle
+            Image star = NewUIObject("RareStar", tileGo.transform).AddComponent<Image>();
+            Stretch(star.rectTransform, new Vector2(0.18f, 0.18f), new Vector2(0.82f, 0.82f));
+            star.sprite = rareStarSprite;
+            star.preserveAspect = true;
+            star.color = new Color(1f, 0.93f, 0.62f);
+            star.raycastTarget = false;
+            Shadow glow = star.gameObject.AddComponent<Shadow>();
+            glow.effectColor = new Color(0.30f, 0.18f, 0f, 0.65f);
+            glow.effectDistance = new Vector2(2f, -3f);
+        }
+        else if (rareSpecial)
         {
             TMP_Text label = CreateText("RareLabel", tileGo.transform, height > 200f ? 24 : 18, TextAlignmentOptions.Center);
             Stretch(label.rectTransform, Vector2.zero, Vector2.one, new Vector2(8f, 0f), new Vector2(-8f, 0f));
@@ -1545,7 +1559,7 @@ public class UIManager : MonoBehaviour
         RefreshSellButton();
 
         if (!collectionsMode) return;
-        if (collectionRows.Count == 0) BuildCollectionList();
+        if (collectionHeaders.Count == 0) BuildCollectionList();
         SelectCollection(selectedCollection);
     }
 
@@ -1554,36 +1568,197 @@ public class UIManager : MonoBehaviour
         if (collectionsMode) SelectCollection(selectedCollection);
     }
 
+    // Lista kolekcji pogrupowana w zwijane kategorie (SKRZYNKI / KAPSUŁKI / PRZYPINKI / PAMIĄTKI) — domyślnie zwinięte
+    private static readonly string[] CollectionCategories =
+        { ContainerCategory.Case, ContainerCategory.Collection, ContainerCategory.Capsule, ContainerCategory.Pin, ContainerCategory.Souvenir };
+    private static readonly string[] CollectionCategoryNames = { "SKRZYNKI", "KOLEKCJE MAP", "KAPSUŁKI", "PRZYPINKI", "PAMIĄTKI" };
+    private readonly HashSet<string> expandedCollectionCategories = new HashSet<string>();
+
+    // Nagłówek na liście kolekcji: kategoria albo grupa podobnych pojemników (np. jeden turniej)
+    private class CollectionHeader
+    {
+        public List<WeaponCase> members;
+        public TMP_Text summary;
+        public bool compact; // grupa: krótsze podsumowanie
+    }
+    private readonly List<CollectionHeader> collectionHeaders = new List<CollectionHeader>();
+    private readonly HashSet<string> expandedCollectionGroups = new HashSet<string>();
+
+    private class CollectionGroup
+    {
+        public string key;
+        public readonly List<int> indices = new List<int>(); // indeksy w Cases
+    }
+
+    private void ToggleCollectionCategory(string category)
+    {
+        if (!expandedCollectionCategories.Remove(category)) expandedCollectionCategories.Add(category);
+        BuildCollectionList();
+        SelectCollection(selectedCollection);
+    }
+
+    private void ToggleCollectionGroup(string groupId)
+    {
+        if (!expandedCollectionGroups.Remove(groupId)) expandedCollectionGroups.Add(groupId);
+        BuildCollectionList();
+        SelectCollection(selectedCollection);
+    }
+
+    // Klucz grupy: "<miasto> <rok>" dla turniejów (Cologne 2016, MLG Columbus 2016 -> Columbus 2016),
+    // w pozostałych przypadkach dwa pierwsze słowa (Warhammer 40,000 ...) — grupa tylko, gdy pasuje kilka nazw
+    private static string CollectionGroupKey(string name, out bool tournament)
+    {
+        string[] t = name.Replace("|", " ").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 1; i < t.Length; i++)
+        {
+            if (t[i].Length == 4 && t[i].StartsWith("20") && t[i].All(char.IsDigit) && !t[i - 1].All(char.IsDigit))
+            {
+                tournament = true;
+                return t[i - 1] + " " + t[i];
+            }
+        }
+        tournament = false;
+        return t.Length >= 2 ? t[0] + " " + t[1] : name;
+    }
+
+    // Nazwa w grupie bez powtórzonego klucza: "Cologne 2016 Nuke Souvenir Package" -> "Nuke Souvenir Package",
+    // "Autograph Capsule | Fnatic | Cologne 2016" -> "Autograph Capsule | Fnatic"
+    private static string ShortCollectionName(string name, string key)
+    {
+        int idx = name.IndexOf(key, StringComparison.Ordinal);
+        if (idx < 0) return name;
+        string after = name.Substring(idx + key.Length).Trim(' ', '|');
+        string before = name.Substring(0, idx).Trim(' ', '|');
+        if (after.Length >= 3) return after;
+        if (before.Length >= 3) return before;
+        return name;
+    }
+
+    private List<CollectionGroup> GetCollectionGroups(string category)
+    {
+        List<CollectionGroup> groups = new List<CollectionGroup>();
+        Dictionary<string, CollectionGroup> byKey = new Dictionary<string, CollectionGroup>();
+        Dictionary<string, int> prefixCount = new Dictionary<string, int>();
+        for (int i = 0; i < Cases.Count; i++)
+        {
+            if (Cases[i].Category != category) continue;
+            string k = CollectionGroupKey(Cases[i].name, out bool tournament);
+            if (!tournament) prefixCount[k] = prefixCount.TryGetValue(k, out int n) ? n + 1 : 1;
+        }
+
+        for (int i = 0; i < Cases.Count; i++)
+        {
+            if (Cases[i].Category != category) continue;
+            string k = CollectionGroupKey(Cases[i].name, out bool tournament);
+            if (!tournament && prefixCount[k] < 2) k = Cases[i].name; // pojedyncza — bez grupy
+            if (category == ContainerCategory.Collection) k = Cases[i].name; // "The ..." — nazwy się nie grupują sensownie
+            if (!byKey.TryGetValue(k, out CollectionGroup g))
+            {
+                g = new CollectionGroup { key = k };
+                byKey[k] = g;
+                groups.Add(g); // kolejność jak w bazie (od najnowszych)
+            }
+            g.indices.Add(i);
+        }
+        return groups;
+    }
+
+    private Image CreateCollectionListRow(string name, Color color, UnityEngine.Events.UnityAction onClick)
+    {
+        GameObject row = NewUIObject(name, collectionList);
+        Image bg = row.AddComponent<Image>();
+        bg.sprite = cardSprite;
+        bg.type = Image.Type.Sliced;
+        bg.pixelsPerUnitMultiplier = 3f;
+        bg.color = color;
+        Button b = row.AddComponent<Button>();
+        b.targetGraphic = bg;
+        b.onClick.AddListener(onClick);
+        return bg;
+    }
+
+    private TMP_Text CreateCollectionHeaderTexts(Image bg, bool expanded, string title, float indent, float size)
+    {
+        TMP_Text arrow = CreateText("Arrow", bg.transform, size + 8, TextAlignmentOptions.Center);
+        Stretch(arrow.rectTransform, Vector2.zero, new Vector2(0f, 1f), new Vector2(indent + 6f, 0f), new Vector2(indent + 40f, 0f));
+        arrow.text = expanded ? "–" : "+";
+        arrow.fontStyle = FontStyles.Bold;
+        arrow.color = GoldColor;
+
+        TMP_Text titleText = CreateText("Title", bg.transform, size, TextAlignmentOptions.Left);
+        Stretch(titleText.rectTransform, Vector2.zero, new Vector2(0.62f, 1f), new Vector2(indent + 46f, 0f), Vector2.zero);
+        titleText.text = title;
+        titleText.fontStyle = FontStyles.Bold;
+        titleText.textWrappingMode = TextWrappingModes.NoWrap;
+        titleText.overflowMode = TextOverflowModes.Ellipsis;
+
+        TMP_Text summary = CreateText("Summary", bg.transform, 18, TextAlignmentOptions.Right);
+        Stretch(summary.rectTransform, new Vector2(0.62f, 0f), Vector2.one, Vector2.zero, new Vector2(-16f, 0f));
+        summary.fontStyle = FontStyles.Bold;
+        summary.textWrappingMode = TextWrappingModes.NoWrap;
+        return summary;
+    }
+
+    private void CreateCollectionRow(int index, string label, float indent)
+    {
+        Image bg = CreateCollectionListRow("CollectionRow", new Color(1f, 1f, 1f, 0.06f), () => SelectCollection(index));
+
+        TMP_Text nameText = CreateText("Name", bg.transform, 20, TextAlignmentOptions.Left);
+        Stretch(nameText.rectTransform, Vector2.zero, new Vector2(0.74f, 1f), new Vector2(indent, 0f), Vector2.zero);
+        nameText.text = label;
+        nameText.fontStyle = FontStyles.Bold;
+        nameText.textWrappingMode = TextWrappingModes.NoWrap;
+        nameText.overflowMode = TextOverflowModes.Ellipsis;
+
+        TMP_Text progress = CreateText("Progress", bg.transform, 20, TextAlignmentOptions.Right);
+        Stretch(progress.rectTransform, new Vector2(0.74f, 0f), Vector2.one, Vector2.zero, new Vector2(-16f, 0f));
+        progress.fontStyle = FontStyles.Bold;
+
+        collectionRows.Add(new CollectionRow { data = Cases[index], bg = bg, progress = progress });
+    }
+
     private void BuildCollectionList()
     {
         if (collectionList == null || Cases == null) return;
         for (int i = collectionList.childCount - 1; i >= 0; i--) Destroy(collectionList.GetChild(i).gameObject);
         collectionRows.Clear();
+        collectionHeaders.Clear();
 
-        for (int i = 0; i < Cases.Count; i++)
+        for (int k = 0; k < CollectionCategories.Length; k++)
         {
-            int index = i;
-            GameObject row = NewUIObject("CollectionRow", collectionList);
-            Image bg = row.AddComponent<Image>();
-            bg.sprite = cardSprite;
-            bg.type = Image.Type.Sliced;
-            bg.pixelsPerUnitMultiplier = 3f;
-            Button b = row.AddComponent<Button>();
-            b.targetGraphic = bg;
-            b.onClick.AddListener(() => SelectCollection(index));
+            string category = CollectionCategories[k];
+            List<WeaponCase> members = Cases.Where(c => c.Category == category).ToList();
+            if (members.Count == 0) continue;
+            bool expanded = expandedCollectionCategories.Contains(category);
 
-            TMP_Text nameText = CreateText("Name", row.transform, 20, TextAlignmentOptions.Left);
-            Stretch(nameText.rectTransform, Vector2.zero, new Vector2(0.68f, 1f), new Vector2(16f, 0f), Vector2.zero);
-            nameText.text = Cases[i].name;
-            nameText.fontStyle = FontStyles.Bold;
-            nameText.textWrappingMode = TextWrappingModes.NoWrap;
-            nameText.overflowMode = TextOverflowModes.Ellipsis;
+            // ---- nagłówek kategorii (klik = rozwiń / zwiń)
+            Image hbg = CreateCollectionListRow("CollectionCategory",
+                expanded ? new Color(1f, 1f, 1f, 0.16f) : new Color(1f, 1f, 1f, 0.11f), () => ToggleCollectionCategory(category));
+            TMP_Text summary = CreateCollectionHeaderTexts(hbg, expanded,
+                $"{CollectionCategoryNames[k]}  <color=#AEB8C9><size=80%>({members.Count})</size></color>", 0f, 22);
+            collectionHeaders.Add(new CollectionHeader { members = members, summary = summary });
+            if (!expanded) continue;
 
-            TMP_Text progress = CreateText("Progress", row.transform, 20, TextAlignmentOptions.Right);
-            Stretch(progress.rectTransform, new Vector2(0.68f, 0f), Vector2.one, Vector2.zero, new Vector2(-16f, 0f));
-            progress.fontStyle = FontStyles.Bold;
+            // ---- grupy podobnych pojemników (turnieje itp.) i pojedyncze kolekcje
+            foreach (CollectionGroup g in GetCollectionGroups(category))
+            {
+                if (g.indices.Count == 1)
+                {
+                    CreateCollectionRow(g.indices[0], Cases[g.indices[0]].name, 30f);
+                    continue;
+                }
 
-            collectionRows.Add(new CollectionRow { data = Cases[i], bg = bg, progress = progress });
+                string groupId = category + "/" + g.key;
+                bool groupExpanded = expandedCollectionGroups.Contains(groupId);
+                Image gbg = CreateCollectionListRow("CollectionGroup",
+                    groupExpanded ? new Color(1f, 1f, 1f, 0.12f) : new Color(1f, 1f, 1f, 0.08f), () => ToggleCollectionGroup(groupId));
+                TMP_Text gsummary = CreateCollectionHeaderTexts(gbg, groupExpanded,
+                    $"{g.key}  <color=#AEB8C9><size=85%>({g.indices.Count})</size></color>", 24f, 20);
+                collectionHeaders.Add(new CollectionHeader { members = g.indices.Select(i => Cases[i]).ToList(), summary = gsummary, compact = true });
+                if (!groupExpanded) continue;
+
+                foreach (int index in g.indices) CreateCollectionRow(index, ShortCollectionName(Cases[index].name, g.key), 70f);
+            }
         }
     }
 
@@ -1606,6 +1781,22 @@ public class UIManager : MonoBehaviour
             row.progress.color = claimed ? MoneyGreen : complete ? GoldColor : SubText;
         }
 
+        // Nagłówki kategorii: ile kolekcji ukończonych i ile nagród czeka na odebranie
+        foreach (CollectionHeader header in collectionHeaders)
+        {
+            int done = 0, claimable = 0, total = 0;
+            foreach (WeaponCase cc in header.members)
+            {
+                total++;
+                if (!inventory.IsCollectionComplete(cc)) continue;
+                done++;
+                if (!inventory.IsCollectionClaimed(cc)) claimable++;
+            }
+            header.summary.text = header.compact
+                ? (claimable > 0 ? $"<color=#E4AE39>ODBIERZ: {claimable}</color>   " : "") + $"<color=#AEB8C9>{done}/{total}</color>"
+                : (claimable > 0 ? $"<color=#E4AE39>DO ODEBRANIA: {claimable}</color>   " : "") + $"<color=#AEB8C9>ukończone {done}/{total}</color>";
+        }
+
         // Nagłówek i przycisk nagrody
         int got = inventory.GetCollectedCount(c);
         List<WeaponSkin> skins = InventoryAndSaveManager.GetCollectionSkins(c);
@@ -1624,8 +1815,7 @@ public class UIManager : MonoBehaviour
         if (collectionGrid == null) return;
         for (int i = collectionGrid.childCount - 1; i >= 0; i--) Destroy(collectionGrid.GetChild(i).gameObject);
 
-        skins.Sort((a, b) => Array.IndexOf(TradeUpManager.TradeableRarities, b.rarity)
-            .CompareTo(Array.IndexOf(TradeUpManager.TradeableRarities, a.rarity)));
+        skins.Sort((a, b) => Array.IndexOf(RarityOrder, b.rarity).CompareTo(Array.IndexOf(RarityOrder, a.rarity)));
         foreach (WeaponSkin skin in skins) CreateCollectionTile(skin, inventory.IsSkinCollected(skin.name));
     }
 
@@ -2382,6 +2572,8 @@ public class UIManager : MonoBehaviour
     }
 
     // Oficjalna paleta rzadkości CS2
+    private static readonly string[] RarityOrder = { "Consumer", "Industrial", "Mil-Spec", "Restricted", "Classified", "Covert", "Gold" };
+
     // Naklejki / naszywki / przypinki mają własne nazwy rzadkości (te same progi i kolory co broń)
     public static string RarityLabel(WeaponSkin skin)
     {
