@@ -21,6 +21,8 @@ public class TradeUpManager : MonoBehaviour
     [Tooltip("XP za kontrakt z przedmiotów Consumer / Industrial (kolekcje map)")]
     public int xpLowTier = 3;
 
+    public event Action<DroppedItem> OnContractSigned; // osiągnięcia
+
     public static readonly string[] TradeableRarities = { "Mil-Spec", "Restricted", "Classified", "Covert" };
 
     public struct Outcome
@@ -212,6 +214,7 @@ public class TradeUpManager : MonoBehaviour
         inventoryManager.RemoveItems(contract);
         inventoryManager.AddItemToInventory(result);
         if (rankManager != null) rankManager.AddXp(xp);
+        OnContractSigned?.Invoke(result);
 
         Debug.Log($"[KONTRAKT] {contract.Count} x {contract[0].baseSkin.rarity} -> {result.baseSkin.name} ({wear}), ${result.finalPrice:F2}, +{xp} XP");
         return result;

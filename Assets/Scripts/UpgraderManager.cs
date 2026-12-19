@@ -44,6 +44,8 @@ public class UpgraderManager : MonoBehaviour
 {
     public EconomyManager economyManager;
     public DatabaseManager databaseManager;
+
+    public event Action<DroppedItem> OnUpgradeWon; // osiągnięcia (null = wygrana w kredytach)
     public InventoryAndSaveManager inventoryManager;
 
     [Header("Tryb skinów")]
@@ -75,44 +77,85 @@ public class UpgraderManager : MonoBehaviour
         return Mathf.Clamp(rtp * (float)(betValue / targetPrice), 0f, maxWinChance);
     }
 
-    // Propozycje celu: przedmioty (każdy skin w każdym stanie, zwykły i StatTrak) o cenie najbliższej
-    // wkład x mnożnik, nie tańsze niż wkład x minSkinMultiplier. Posortowane od najbliższej ceny.
-    public List<UpgradeTarget> GetTargetSuggestions(double betValue, float multiplier, int count = 12)
+    // Wszystkie warianty przedmiotów z bazy (skin x stan x StatTrak). Lista wariantów jest liczona raz,
+    // ceny przy każdym wywołaniu (zmieniają się po aktualizacji cen ze Steama). Używane też przez Crash.
+    private List<UpgradeTarget> variants;
+
+    public List<UpgradeTarget> GetAllVariants()
     {
-        List<UpgradeTarget> result = new List<UpgradeTarget>();
-        if (betValue <= 0 || databaseManager == null || databaseManager.loadedDatabase == null) return result;
-
-        double wanted = betValue * multiplier;
-        double minimum = betValue * minSkinMultiplier;
-        HashSet<string> seen = new HashSet<string>();
-        List<UpgradeTarget> all = new List<UpgradeTarget>();
-
-        foreach (WeaponCase c in databaseManager.loadedDatabase.cases)
+        if (variants == null)
         {
-            foreach (WeaponSkin skin in c.skins)
+            variants = new List<UpgradeTarget>();
+            if (databaseManager == null || databaseManager.loadedDatabase == null) return variants;
+            HashSet<string> seen = new HashSet<string>();
+            foreach (WeaponCase c in databaseManager.loadedDatabase.cases)
             {
-                if (!seen.Add(skin.name)) continue; // noże / naklejki powtarzają się w wielu pojemnikach
-                string[] wears = skin.noWear ? NoWear : Wears;
-                int stVariants = skin.CanBeStatTrak ? 2 : 1;
-                foreach (string wear in wears)
+                foreach (WeaponSkin skin in c.skins)
                 {
-                    for (int st = 0; st < stVariants; st++)
-                    {
-                        float price = CaseOpener.CalculatePrice(skin, wear, st == 1);
-                        if (price < minimum) continue;
-                        all.Add(new UpgradeTarget { skin = skin, caseId = c.id, wear = wear, statTrak = st == 1, price = price });
-                    }
+                    if (!seen.Add(skin.name)) continue; // noże / naklejki powtarzają się w wielu pojemnikach
+                    string[] wears = skin.noWear ? NoWear : Wears;
+                    int stVariants = skin.CanBeStatTrak ? 2 : 1;
+                    foreach (string wear in wears)
+                        for (int st = 0; st < stVariants; st++)
+                            variants.Add(new UpgradeTarget { skin = skin, caseId = c.id, wear = wear, statTrak = st == 1 });
                 }
             }
         }
+        foreach (UpgradeTarget t in variants) t.price = CaseOpener.CalculatePrice(t.skin, t.wear, t.statTrak);
+        return variants;
+    }
 
-        // Najbliższe docelowej wartości; przy remisie zwykły przed StatTrakiem
-        result.AddRange(all
+    // Propozycje celu: przedmioty o cenie najbliższej wkład x mnożnik, nie tańsze niż wkład x minSkinMultiplier
+    public List<UpgradeTarget> GetTargetSuggestions(double betValue, float multiplier, int count = 12)
+    {
+        List<UpgradeTarget> result = new List<UpgradeTarget>();
+        if (betValue <= 0) return result;
+
+        double wanted = betValue * multiplier;
+        double minimum = betValue * minSkinMultiplier;
+
+        // Najbliższe docelowej wartości; przy remisie zwykły przed StatTrakiem. Kopie — lista wariantów jest współdzielona.
+        result.AddRange(GetAllVariants()
+            .Where(t => t.price >= minimum)
             .OrderBy(t => Math.Abs(t.price - wanted))
             .ThenBy(t => t.statTrak)
             .Take(count)
-            .OrderBy(t => t.price));
+            .OrderBy(t => t.price)
+            .Select(Copy));
         return result;
+    }
+
+    // Najdroższy przedmiot nie droższy niż podana kwota (Crash: wypłata w skinie + reszta w kredytach)
+    public UpgradeTarget GetBestVariantAtMost(double value)
+    {
+        UpgradeTarget best = null;
+        foreach (UpgradeTarget t in GetAllVariants())
+        {
+            if (t.price <= value && t.price > 0f && (best == null || t.price > best.price || (t.price == best.price && !t.statTrak)))
+                best = t;
+        }
+        return best != null ? Copy(best) : null;
+    }
+
+    private static UpgradeTarget Copy(UpgradeTarget t) =>
+        new UpgradeTarget { skin = t.skin, caseId = t.caseId, wear = t.wear, statTrak = t.statTrak, price = t.price };
+
+    // Nowy przedmiot z wariantu: losowy float w zakresie danego stanu
+    public static DroppedItem CreateItem(UpgradeTarget target)
+    {
+        int w = Array.IndexOf(Wears, target.wear);
+        float floatValue = target.skin.noWear ? 0f
+            : w >= 0 ? Random.Range(WearMin[w], WearMax[w]) : Random.Range(0.0001f, 0.9999f);
+        return new DroppedItem
+        {
+            uniqueId = Guid.NewGuid().ToString(),
+            baseSkin = target.skin,
+            caseId = target.caseId,
+            isStatTrak = target.statTrak,
+            wear = target.wear,
+            floatValue = floatValue,
+            finalPrice = target.price
+        };
     }
 
     // Zabiera wkład (skiny) i od razu rozlicza wynik — przy wygranej nagroda trafia do ekwipunku natychmiast
@@ -132,26 +175,11 @@ public class UpgraderManager : MonoBehaviour
         float roll = Random.value;
         bool won = roll < chance;
 
-        DroppedItem reward = null;
-        if (won)
-        {
-            int w = Array.IndexOf(Wears, target.wear);
-            float floatValue = target.skin.noWear ? 0f
-                : w >= 0 ? Random.Range(WearMin[w], WearMax[w]) : Random.Range(0.0001f, 0.9999f);
-            reward = new DroppedItem
-            {
-                uniqueId = Guid.NewGuid().ToString(),
-                baseSkin = target.skin,
-                caseId = target.caseId,
-                isStatTrak = target.statTrak,
-                wear = target.wear,
-                floatValue = floatValue,
-                finalPrice = target.price
-            };
-        }
+        DroppedItem reward = won ? CreateItem(target) : null;
 
         inventoryManager.RemoveItems(bet);
         if (reward != null) inventoryManager.AddItemToInventory(reward);
+        if (won) OnUpgradeWon?.Invoke(reward);
 
         Debug.Log($"[UPGRADER SKINY] {bet.Count} szt. (${betValue:F2}) -> {target.skin.name} ({target.wear}) ${target.price:F2}, szansa {chance:P2}, rzut {roll:F4} -> {(won ? "WYGRANA" : "PRZEGRANA")}");
 
@@ -181,6 +209,7 @@ public class UpgraderManager : MonoBehaviour
         double payout = won ? Math.Round(bet * multiplier, 2) : 0.0;
 
         if (won) economyManager.AddCredits(payout);
+        if (won) OnUpgradeWon?.Invoke(null);
 
         Debug.Log($"[UPGRADER] Stawka ${bet:F2} x{multiplier} (szansa {chance:P2}) -> rzut {roll:F4} -> {(won ? $"WYGRANA +${payout:F2}" : "PRZEGRANA")}");
 

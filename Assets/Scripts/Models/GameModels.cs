@@ -59,6 +59,27 @@ public class DroppedItem
     public float finalPrice;
 }
 
+// Liczniki do osiągnięć (AchievementManager)
+[Serializable]
+public class AchievementStats
+{
+    public long clicks;
+    public int casesOpened;
+    public int covertDrops;
+    public int goldDrops;
+    public float bestDrop;     // najdroższy zdobyty przedmiot
+    public int contracts;
+    public int upgradesWon;
+    public int itemsSold;
+    public int coinflipWins;
+    public float bestCrashCashout; // najwyższy mnożnik wypłaty w Crashu
+    public int battlesWon;
+    public int jackpotsPlayed;
+    public int jackpotWins;
+    public float bestJackpotPot;     // najwyższa wygrana pula
+    public int jackpotUnderdogWins;  // wygrane z szansą poniżej 10%
+}
+
 // Posiadane (jeszcze nieotwarte) skrzynki danego typu
 [Serializable]
 public class CaseStack
@@ -83,5 +104,7 @@ public class SaveData
     public List<string> unlockedCases = new List<string>(); // skrzynki odblokowane za kredyty (niezależnie od rangi)
     public List<string> collectedSkins = new List<string>();      // nazwy skinów kiedykolwiek zdobytych (kolekcje)
     public List<string> claimedCollections = new List<string>();  // id skrzynek, za których kolekcję odebrano nagrodę
+    public AchievementStats achievementStats = new AchievementStats();
+    public List<string> claimedAchievements = new List<string>();
     public string lastSaveTime;
 }

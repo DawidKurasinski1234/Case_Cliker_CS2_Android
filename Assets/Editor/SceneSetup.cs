@@ -88,6 +88,11 @@ public static class SceneSetup
         UpgraderManager upgrader = Comp<UpgraderManager>(managerGo);
         RankManager rank = Comp<RankManager>(managerGo);
         TradeUpManager tradeUp = Comp<TradeUpManager>(managerGo);
+        AchievementManager achievements = Comp<AchievementManager>(managerGo);
+        CoinflipManager coinflip = Comp<CoinflipManager>(managerGo);
+        CrashManager crash = Comp<CrashManager>(managerGo);
+        BattleManager battle = Comp<BattleManager>(managerGo);
+        JackpotManager jackpot = Comp<JackpotManager>(managerGo);
 
         // Balans ekonomii żyje w kodzie (EconomyManager) — scena trzymała stare wartości z Inspektora, więc je resetujemy
         ResetToScriptDefaults(economy);
@@ -109,6 +114,28 @@ public static class SceneSetup
         tradeUp.rankManager = rank;
         caseOpener.rankManager = rank;
         inventory.rankManager = rank;
+        inventory.achievementManager = achievements;
+        achievements.economyManager = economy;
+        achievements.caseOpener = caseOpener;
+        achievements.inventoryManager = inventory;
+        achievements.rankManager = rank;
+        achievements.tradeUpManager = tradeUp;
+        achievements.upgraderManager = upgrader;
+        achievements.databaseManager = database;
+        achievements.coinflipManager = coinflip;
+        achievements.crashManager = crash;
+        coinflip.economyManager = economy;
+        crash.economyManager = economy;
+        crash.inventoryManager = inventory;
+        crash.upgraderManager = upgrader;
+        battle.economyManager = economy;
+        battle.caseOpener = caseOpener;
+        battle.inventoryManager = inventory;
+        battle.rankManager = rank;
+        achievements.battleManager = battle;
+        achievements.jackpotManager = jackpot;
+        jackpot.inventoryManager = inventory;
+        jackpot.upgraderManager = upgrader;
 
         // ---------------- canvas
         Transform canvas = canvasGo.transform;
@@ -135,9 +162,15 @@ public static class SceneSetup
         ui.upgrader = upgrader;
         ui.rank = rank;
         ui.tradeUp = tradeUp;
+        ui.achievements = achievements;
+        ui.coinflip = coinflip;
+        ui.crash = crash;
+        ui.battle = battle;
+        ui.jackpot = jackpot;
         ui.cardSprite = roundedSprite;
         ui.tileSprite = tileSprite;
         ui.shadeSprite = shadeSprite;
+        ui.circleSprite = circleSprite;
         ui.rareStarSprite = starSprite;
         ui.uiFont = uiFont;
         ui.tabNormalColor = TabColor;
@@ -158,9 +191,10 @@ public static class SceneSetup
         Transform pInventory = Panel(content, "Panel_Inventory");
         Transform pMinigames = Panel(content, "Panel_Minigames");
         Transform pShop = Panel(content, "Panel_Shop");
+        Transform pAchievements = Panel(content, "Panel_Achievements");
         Transform pSettings = Panel(content, "Panel_Settings");
         // Kolejność = UIManager.TabClicker..TabSettings
-        ui.panels = new[] { pClicker.gameObject, pUpgrades.gameObject, pCases.gameObject, pInventory.gameObject, pMinigames.gameObject, pShop.gameObject, pSettings.gameObject };
+        ui.panels = new[] { pClicker.gameObject, pUpgrades.gameObject, pCases.gameObject, pInventory.gameObject, pMinigames.gameObject, pShop.gameObject, pAchievements.gameObject, pSettings.gameObject };
 
         BuildClicker(pClicker, ui);
         BuildUpgrades(pUpgrades, ui);
@@ -168,12 +202,14 @@ public static class SceneSetup
         BuildInventory(pInventory, ui);
         BuildMinigames(pMinigames, ui);
         BuildShop(pShop, ui);
+        BuildAchievements(pAchievements, ui);
         BuildSettings(pSettings, ui);
         BuildRewardPopup(canvas, ui);
         BuildBuyManyPopup(canvas, ui);
         BuildRoulette(canvas, ui);
         BuildMultiRewardPopup(canvas, ui);
         BuildSkinPickerPopup(canvas, ui);
+        BuildBattlePickerPopup(canvas, ui);
         BuildToast(canvas, ui);
 
         // Na starcie: tylko Panel_Clicker aktywny (UIManager i tak to wymusza w Start, pokazując jeden panel naraz)
@@ -225,7 +261,7 @@ public static class SceneSetup
 
         VerticalLayoutGroup layout = Comp<VerticalLayoutGroup>(sidebar.gameObject);
         layout.padding = new RectOffset(20, 20, 24, 24);
-        layout.spacing = 10;
+        layout.spacing = 8;
         layout.childAlignment = TextAnchor.UpperCenter;
         layout.childControlWidth = true;
         layout.childControlHeight = false;
@@ -239,14 +275,14 @@ public static class SceneSetup
         ((RectTransform)logo.transform).sizeDelta = new Vector2(240, 130);
         logo.transform.SetSiblingIndex(0);
 
-        string[] names = { "TabClickBtn", "TabUpgradesBtn", "TabCasesBtn", "TabInvButton", "TabMiniGamesBtn", "TabShopBtn", "TabSettingsBtn" };
-        string[] labels = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP", "USTAWIENIA" };
+        string[] names = { "TabClickBtn", "TabUpgradesBtn", "TabCasesBtn", "TabInvButton", "TabMiniGamesBtn", "TabShopBtn", "TabAchievementsBtn", "TabSettingsBtn" };
+        string[] labels = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP", "OSIĄGNIĘCIA", "USTAWIENIA" };
         ui.tabButtons = new Button[names.Length];
         for (int i = 0; i < names.Length; i++)
         {
-            bool small = i == names.Length - 1; // Ustawienia: niższy kafelek, żeby nie najechać na panel rangi
-            Button b = Btn(sidebar, names[i], labels[i], TabColor, small ? 22 : 30);
-            ((RectTransform)b.transform).sizeDelta = new Vector2(240, small ? 72 : 96);
+            // 8 zakładek po 80 px — mieszczą się między logo a panelem rangi
+            Button b = Btn(sidebar, names[i], labels[i], TabColor, 26);
+            ((RectTransform)b.transform).sizeDelta = new Vector2(240, 80);
             Image tabImg = b.GetComponent<Image>();
             tabImg.sprite = null; // płaskie, kanciaste zakładki
             tabImg.type = Image.Type.Simple;
@@ -306,14 +342,14 @@ public static class SceneSetup
 
         // ... a w Minigrach przełącznik gier
         Transform switcher = Child(hud, "MinigameSwitcher");
-        SetRect(switcher, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(720, 70));
+        SetRect(switcher, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(900, 70));
         ui.minigameSwitcher = switcher.gameObject;
-        string[] games = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT" };
+        string[] games = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT", "BITWY" };
         ui.minigameButtons = new Button[games.Length];
         for (int i = 0; i < games.Length; i++)
         {
             Button b = Btn(switcher, "Game" + i + "Btn", games[i], ButtonColor, 24);
-            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-270 + i * 180, 0), new Vector2(170, 62));
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360 + i * 180, 0), new Vector2(170, 62));
             ui.minigameButtons[i] = b;
         }
         switcher.gameObject.SetActive(false);
@@ -601,7 +637,8 @@ public static class SceneSetup
         for (int i = minigamesPanel.childCount - 1; i >= 0; i--)
         {
             Transform c = minigamesPanel.GetChild(i);
-            if (c.name != "UpgraderView" && c.name != "MinigameSoonView") Object.DestroyImmediate(c.gameObject);
+            if (c.name != "UpgraderView" && c.name != "MinigameSoonView" && c.name != "CoinflipView" && c.name != "CrashView" && c.name != "BattleView" && c.name != "JackpotView")
+                Object.DestroyImmediate(c.gameObject);
         }
 
         Transform soon = Child(minigamesPanel, "MinigameSoonView");
@@ -610,6 +647,11 @@ public static class SceneSetup
         ui.minigameSoonText = Text(soon, "SoonText", "", 44, TextAlignmentOptions.Center, TextColor);
         Stretch(ui.minigameSoonText.transform);
         soon.gameObject.SetActive(false);
+
+        BuildCoinflip(minigamesPanel, ui);
+        BuildCrash(minigamesPanel, ui);
+        BuildBattle(minigamesPanel, ui);
+        BuildJackpot(minigamesPanel, ui);
 
         Transform panel = Child(minigamesPanel, "UpgraderView");
         Stretch(panel);
@@ -745,6 +787,292 @@ public static class SceneSetup
 
     }
 
+    // Coinflip: moneta po lewej (obracana w runtime), stawka / strona / rzut po prawej
+    private static void BuildCoinflip(Transform minigamesPanel, UIManager ui)
+    {
+        Transform view = Child(minigamesPanel, "CoinflipView");
+        Stretch(view);
+        ui.coinflipView = view.gameObject;
+
+        Transform coin = Child(view, "Coin");
+        SetRect(coin, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-330, 60), new Vector2(380, 380));
+        ui.coinRect = (RectTransform)coin;
+        Transform rim = Child(coin, "Rim");
+        Stretch(rim);
+        Img(rim, new Color(0.08f, 0.09f, 0.11f, 1f), circleSprite).raycastTarget = false;
+        Transform face = Child(coin, "Face");
+        SetRect(face, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-24, -24));
+        ui.coinImage = Img(face, new Color(0.33f, 0.52f, 0.82f), circleSprite);
+        ui.coinImage.raycastTarget = false;
+        ui.coinLabel = Text(face, "Label", "CT", 130, TextAlignmentOptions.Center, Color.white, FontStyles.Bold);
+        Stretch(ui.coinLabel.transform);
+
+        Transform history = Child(view, "CoinHistory");
+        SetRect(history, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-330, -260), new Vector2(700, 50));
+        HorizontalLayoutGroup hl = Comp<HorizontalLayoutGroup>(history.gameObject);
+        hl.spacing = 8;
+        hl.childAlignment = TextAnchor.MiddleCenter;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = false;
+        hl.childForceExpandHeight = true;
+        ui.coinHistoryRow = (RectTransform)history;
+
+        float cx = 450;
+        Label(view, "BetLabel", "STAWKA", new Vector2(cx, 370));
+        ui.coinflipBetText = Text(view, "BetText", "$1.00", 56, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.coinflipBetText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 312), new Vector2(640, 70));
+        ui.coinflipBetButtons = BetButtons(view, cx, 222);
+
+        Label(view, "SideLabel", "STRONA", new Vector2(cx, 128));
+        ui.coinCTBtn = Btn(view, "CTBtn", "CT", ButtonColor, 34);
+        SetRect(ui.coinCTBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 125, 60), new Vector2(240, 90));
+        ui.coinTBtn = Btn(view, "TBtn", "T", ButtonColor, 34);
+        SetRect(ui.coinTBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx + 125, 60), new Vector2(240, 90));
+
+        ui.coinflipInfoText = Text(view, "InfoText", "", 26, TextAlignmentOptions.Center, MutedText);
+        SetRect(ui.coinflipInfoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -40), new Vector2(720, 50));
+
+        ui.coinFlipBtn = Btn(view, "FlipBtn", "RZUĆ MONETĄ", GreenColor, 34);
+        SetRect(ui.coinFlipBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -160), new Vector2(480, 120));
+
+        ui.coinflipResultText = Text(view, "ResultText", "", 34, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.coinflipResultText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -280), new Vector2(720, 60));
+        view.gameObject.SetActive(false);
+    }
+
+    // Crash: wykres z mnożnikiem po lewej, tryb (kredyty / skiny), auto-wypłata i START / WYPŁAĆ po prawej
+    private static void BuildCrash(Transform minigamesPanel, UIManager ui)
+    {
+        Transform view = Child(minigamesPanel, "CrashView");
+        Stretch(view);
+        ui.crashView = view.gameObject;
+
+        Transform card = Child(view, "GraphCard");
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340, 70), new Vector2(860, 580));
+        Img(card, SurfaceColor, roundedSprite, true).raycastTarget = false;
+        Transform graph = Child(card, "Graph");
+        SetRect(graph, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-40, -40));
+        ui.crashGraph = Comp<RawImage>(graph.gameObject);
+        ui.crashGraph.raycastTarget = false;
+        ui.crashMultiplierText = Text(card, "MultiplierText", "x1.00", 96, TextAlignmentOptions.Center, Color.white, FontStyles.Bold);
+        Stretch(ui.crashMultiplierText.transform);
+
+        ui.crashHistoryText = Text(view, "HistoryText", "", 24, TextAlignmentOptions.Left, MutedText, FontStyles.Bold);
+        SetRect(ui.crashHistoryText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340, -255), new Vector2(860, 40));
+        ui.crashHistoryText.textWrappingMode = TextWrappingModes.NoWrap;
+
+        float cx = 450; // prawa kolumna jak w Coinflipie — przyciski stawki i auto-wypłaty mieszczą się w panelu
+        ui.crashCreditModeBtn = Btn(view, "CreditModeBtn", "KREDYTY", ButtonColor, 26);
+        SetRect(ui.crashCreditModeBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 125, 400), new Vector2(240, 66));
+        ui.crashSkinModeBtn = Btn(view, "SkinModeBtn", "SKINY", ButtonColor, 26);
+        SetRect(ui.crashSkinModeBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx + 125, 400), new Vector2(240, 66));
+
+        Transform creditGroup = Child(view, "CreditBetGroup");
+        SetRect(creditGroup, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 255), new Vector2(700, 200));
+        ui.crashCreditGroup = creditGroup.gameObject;
+        Label(creditGroup, "BetLabel", "STAWKA", new Vector2(0, 75));
+        ui.crashBetText = Text(creditGroup, "BetText", "$1.00", 56, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.crashBetText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(640, 70));
+        ui.crashBetButtons = BetButtons(creditGroup, 0, -65);
+
+        Transform skinGroup = Child(view, "SkinBetGroup");
+        SetRect(skinGroup, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 255), new Vector2(700, 200));
+        ui.crashSkinGroup = skinGroup.gameObject;
+        Label(skinGroup, "SkinBetLabel", "TWOJE SKINY", new Vector2(0, 75));
+        ui.crashSkinBetText = Text(skinGroup, "SkinBetText", "", 40, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.crashSkinBetText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(680, 60));
+        ui.crashPickSkinsBtn = Btn(skinGroup, "PickSkinsBtn", "WYBIERZ SKINY", ActiveColor, 28);
+        SetRect(ui.crashPickSkinsBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -65), new Vector2(625, 76));
+
+        Label(view, "AutoLabel", "AUTOMATYCZNA WYPŁATA", new Vector2(cx, 125));
+        ui.crashAutoButtons = new Button[5];
+        for (int i = 0; i < 5; i++)
+        {
+            Button b = Btn(view, "Auto" + i + "Btn", "", ButtonColor, 26);
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 250 + i * 125, 58), new Vector2(115, 72));
+            ui.crashAutoButtons[i] = b;
+        }
+
+        ui.crashInfoText = Text(view, "InfoText", "", 24, TextAlignmentOptions.Center, MutedText);
+        SetRect(ui.crashInfoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -40), new Vector2(720, 60));
+
+        ui.crashActionBtn = Btn(view, "ActionBtn", "START", GreenColor, 34);
+        SetRect(ui.crashActionBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -160), new Vector2(480, 120));
+
+        ui.crashResultText = Text(view, "ResultText", "", 28, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.crashResultText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -285), new Vector2(720, 80));
+        view.gameObject.SetActive(false);
+    }
+
+    // Bitwa 1v1: u góry wybrane skrzynki, w środku dwa paski ruletki (gracz / bot) z łupem pod spodem, na dole WALCZ
+    private static void BuildBattle(Transform minigamesPanel, UIManager ui)
+    {
+        Transform view = Child(minigamesPanel, "BattleView");
+        Stretch(view);
+        ui.battleView = view.gameObject;
+        Vector2 c = new Vector2(0.5f, 0.5f);
+
+        ui.battleRoundsLabel = Text(view, "RoundsLabel", "", 26, TextAlignmentOptions.Left, TextColor, FontStyles.Bold);
+        SetRect(ui.battleRoundsLabel.transform, c, c, c, new Vector2(-170, 415), new Vector2(1250, 44));
+        Transform row = Child(view, "RoundsRow");
+        SetRect(row, c, c, c, new Vector2(-170, 335), new Vector2(1250, 96));
+        HorizontalLayoutGroup hl = Comp<HorizontalLayoutGroup>(row.gameObject);
+        hl.spacing = 10;
+        hl.childAlignment = TextAnchor.MiddleLeft;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = false;
+        hl.childForceExpandHeight = false;
+        ui.battleRoundsRow = (RectTransform)row;
+        Img(row, new Color(0, 0, 0, 0.18f), roundedSprite, true).raycastTarget = false;
+        hl.padding = new RectOffset(8, 8, 3, 3);
+
+        ui.battleAddBtn = Btn(view, "AddBtn", "DODAJ SKRZYNKI", ActiveColor, 26);
+        SetRect(ui.battleAddBtn.transform, c, c, c, new Vector2(630, 375), new Vector2(330, 70));
+        ui.battleClearBtn = Btn(view, "ClearBtn", "WYCZYŚĆ", ButtonColor, 26);
+        SetRect(ui.battleClearBtn.transform, c, c, c, new Vector2(630, 295), new Vector2(330, 70));
+
+        BattleSide(view, "Player", 175, out ui.battlePlayerText, out ui.battlePlayerLane, out ui.battlePlayerLoot);
+        BattleSide(view, "Bot", -115, out ui.battleBotText, out ui.battleBotLane, out ui.battleBotLoot);
+
+        ui.battleRoundText = Text(view, "RoundText", "VS", 32, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.battleRoundText.transform, c, c, c, new Vector2(-630, 30), new Vector2(360, 90));
+
+        ui.battleResultText = Text(view, "ResultText", "", 28, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.battleResultText.transform, c, c, c, new Vector2(0, -305), new Vector2(1500, 50));
+
+        ui.battleStartBtn = Btn(view, "StartBtn", "WALCZ", GreenColor, 34);
+        SetRect(ui.battleStartBtn.transform, c, c, c, new Vector2(0, -400), new Vector2(480, 110));
+        view.gameObject.SetActive(false);
+    }
+
+    // Jedna strona bitwy: karta z nazwą i sumą po lewej, pasek ruletki i rząd łupu po prawej
+    private static void BattleSide(Transform view, string who, float y, out TMP_Text label, out RectTransform lane, out RectTransform loot)
+    {
+        Vector2 c = new Vector2(0.5f, 0.5f);
+        Transform card = Child(view, who + "Card");
+        SetRect(card, c, c, c, new Vector2(-630, y - 20), new Vector2(360, 200));
+        Img(card, SurfaceColor, roundedSprite, true).raycastTarget = false;
+        TextMeshProUGUI t = Text(card, "Text", "", 34, TextAlignmentOptions.Center, TextColor);
+        Stretch(t.transform);
+        label = t;
+
+        Transform laneT = Child(view, who + "Lane");
+        SetRect(laneT, c, c, c, new Vector2(190, y), new Vector2(1240, 160));
+        lane = (RectTransform)laneT;
+
+        Transform lootT = Child(view, who + "Loot");
+        SetRect(lootT, c, c, c, new Vector2(190, y - 118), new Vector2(1240, 66));
+        HorizontalLayoutGroup hl = Comp<HorizontalLayoutGroup>(lootT.gameObject);
+        hl.spacing = 6;
+        hl.childAlignment = TextAnchor.MiddleLeft;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = false;
+        hl.childForceExpandHeight = false;
+        loot = (RectTransform)lootT;
+    }
+
+    // Jackpot: pokoje u góry, pula i odliczanie, pasek losowania, lista uczestników po lewej, wkład gracza po prawej
+    private static void BuildJackpot(Transform minigamesPanel, UIManager ui)
+    {
+        Transform view = Child(minigamesPanel, "JackpotView");
+        Stretch(view);
+        ui.jackpotView = view.gameObject;
+        Vector2 c = new Vector2(0.5f, 0.5f);
+
+        ui.jackpotRoomButtons = new Button[4];
+        for (int i = 0; i < 4; i++)
+        {
+            Button b = Btn(view, "Room" + i + "Btn", "", ButtonColor, 24);
+            SetRect(b.transform, c, c, c, new Vector2(-495 + i * 330, 405), new Vector2(310, 80));
+            ui.jackpotRoomButtons[i] = b;
+        }
+
+        ui.jackpotPotText = Text(view, "PotText", "PULA $0.00", 48, TextAlignmentOptions.Left, TextColor, FontStyles.Bold);
+        SetRect(ui.jackpotPotText.transform, c, c, c, new Vector2(-380, 310), new Vector2(800, 70));
+        ui.jackpotTimerText = Text(view, "TimerText", "", 48, TextAlignmentOptions.Right, GoldColor, FontStyles.Bold);
+        SetRect(ui.jackpotTimerText.transform, c, c, c, new Vector2(380, 310), new Vector2(800, 70));
+
+        Transform lane = Child(view, "Lane");
+        SetRect(lane, c, c, c, new Vector2(0, 180), new Vector2(1580, 180));
+        ui.jackpotLane = (RectTransform)lane;
+        ui.jackpotLaneHint = Text(view, "LaneHint", "Losowanie zwycięzcy po odliczaniu — wrzuć skiny, żeby rozpocząć rundę",
+            26, TextAlignmentOptions.Center, MutedText, FontStyles.Italic);
+        SetRect(ui.jackpotLaneHint.transform, c, c, c, new Vector2(0, 180), new Vector2(1580, 180));
+
+        Transform list = Child(view, "PlayersList");
+        SetRect(list, c, c, c, new Vector2(-330, -205), new Vector2(920, 510));
+        VerticalLayoutGroup vl = Comp<VerticalLayoutGroup>(list.gameObject);
+        vl.spacing = 8;
+        vl.childAlignment = TextAnchor.UpperCenter;
+        vl.childControlWidth = true;
+        vl.childControlHeight = true;
+        vl.childForceExpandWidth = true;
+        vl.childForceExpandHeight = false;
+        ui.jackpotPlayersList = (RectTransform)list;
+
+        float cx = 520;
+        ui.jackpotMyText = Text(view, "MyText", "", 30, TextAlignmentOptions.Center, TextColor);
+        SetRect(ui.jackpotMyText.transform, c, c, c, new Vector2(cx, 25), new Vector2(560, 100));
+        ui.jackpotDepositBtn = Btn(view, "DepositBtn", "WRZUĆ SKINY", GreenColor, 34);
+        SetRect(ui.jackpotDepositBtn.transform, c, c, c, new Vector2(cx, -95), new Vector2(480, 110));
+        ui.jackpotResultText = Text(view, "ResultText", "", 30, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.jackpotResultText.transform, c, c, c, new Vector2(cx, -225), new Vector2(580, 110));
+        ui.jackpotInfoText = Text(view, "InfoText", "", 20, TextAlignmentOptions.Center, MutedText);
+        SetRect(ui.jackpotInfoText.transform, c, c, c, new Vector2(cx, -375), new Vector2(580, 90));
+        view.gameObject.SetActive(false);
+    }
+
+    // Okienko wyboru skrzynek do bitwy (klik = dodaj rundę)
+    private static void BuildBattlePickerPopup(Transform canvas, UIManager ui)
+    {
+        Transform popup = Child(canvas, "BattlePickerPopup");
+        Stretch(popup);
+        Img(popup, new Color(0, 0, 0, 0.7f)).raycastTarget = true;
+        popup.SetAsLastSibling();
+        ui.battlePickerPopup = popup.gameObject;
+
+        Transform card = Child(popup, "Card");
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -40), new Vector2(1560, 940));
+        Img(card, SurfaceColor, roundedSprite, true);
+
+        TextMeshProUGUI title = Text(card, "TitleText", "WYBIERZ SKRZYNKI DO BITWY", 32, TextAlignmentOptions.Left, GoldColor, FontStyles.Bold);
+        SetRect(title.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -22), new Vector2(760, 50));
+
+        ui.battlePickerInfoText = Text(card, "InfoText", "", 26, TextAlignmentOptions.Right, TextColor, FontStyles.Bold);
+        SetRect(ui.battlePickerInfoText.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-30, -26), new Vector2(720, 44));
+
+        Transform scroll = Child(card, "Scroll");
+        SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+        RectTransform scrollRt = (RectTransform)scroll;
+        scrollRt.offsetMin = new Vector2(30, 140);
+        scrollRt.offsetMax = new Vector2(-30, -90);
+        ui.battlePickerGrid = ScrollGrid(scroll, new Vector2(236, 270), new Vector2(18, 20));
+
+        ui.battlePickerClearBtn = Btn(card, "ClearBtn", "WYCZYŚĆ", ButtonColor, 26);
+        SetRect(ui.battlePickerClearBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-200, 26), new Vector2(360, 92));
+
+        ui.battlePickerDoneBtn = Btn(card, "DoneBtn", "GOTOWE", GreenColor, 26);
+        SetRect(ui.battlePickerDoneBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(200, 26), new Vector2(360, 92));
+
+        popup.gameObject.SetActive(false);
+    }
+
+    // Rząd MIN / 1/2 / x2 / MAX
+    private static Button[] BetButtons(Transform parent, float cx, float y)
+    {
+        string[] labels = { "MIN", "1/2", "x2", "MAX" };
+        Button[] buttons = new Button[4];
+        for (int i = 0; i < 4; i++)
+        {
+            buttons[i] = Btn(parent, "Bet" + i + "Btn", labels[i], ButtonColor, 30);
+            SetRect(buttons[i].transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 240 + i * 160, y), new Vector2(145, 76));
+        }
+        return buttons;
+    }
+
     // Okienko wyboru skinów do Upgradera: siatka kafelków ekwipunku (klik = zaznacz), licznik i wartość wkładu
     private static void BuildSkinPickerPopup(Transform canvas, UIManager ui)
     {
@@ -758,7 +1086,7 @@ public static class SceneSetup
         SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -40), new Vector2(1560, 940));
         Img(card, SurfaceColor, roundedSprite, true);
 
-        TextMeshProUGUI title = Text(card, "TitleText", "WYBIERZ SKINY DO ULEPSZENIA", 32, TextAlignmentOptions.Left, GoldColor, FontStyles.Bold);
+        TextMeshProUGUI title = Text(card, "TitleText", "WYBIERZ SKINY NA WKŁAD", 32, TextAlignmentOptions.Left, GoldColor, FontStyles.Bold);
         SetRect(title.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -22), new Vector2(760, 50));
 
         ui.skinPickerInfoText = Text(card, "InfoText", "", 26, TextAlignmentOptions.Right, TextColor, FontStyles.Bold);
@@ -804,6 +1132,19 @@ public static class SceneSetup
 
         ui.shopInfoText = Text(panel, "ShopInfoText", "", 26, TextAlignmentOptions.Center, MutedText, FontStyles.Italic);
         SetRect(ui.shopInfoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -330), new Vector2(1200, 50));
+    }
+
+    private static void BuildAchievements(Transform panel, UIManager ui)
+    {
+        ui.achievementsSummaryText = Text(panel, "AchievementsSummaryText", "", 28, TextAlignmentOptions.Left, TextColor, FontStyles.Bold);
+        SetRect(ui.achievementsSummaryText.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(44, -24), new Vector2(1200, 50));
+
+        Transform scroll = Child(panel, "AchievementsScroll");
+        SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+        RectTransform scrollRt = (RectTransform)scroll;
+        scrollRt.offsetMin = new Vector2(40, 30);
+        scrollRt.offsetMax = new Vector2(-40, -90);
+        ui.achievementsGrid = ScrollGrid(scroll, new Vector2(760, 140), new Vector2(20, 14));
     }
 
     private static void BuildSettings(Transform panel, UIManager ui)

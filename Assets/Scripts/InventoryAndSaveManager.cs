@@ -28,6 +28,8 @@ public class InventoryAndSaveManager : MonoBehaviour
     // UI nasłuchuje tego zdarzenia, żeby przebudować siatkę ekwipunku
     public event Action OnInventoryChanged;
     public event Action OnCasesChanged;
+    public event Action<int> OnItemsSold; // ile przedmiotów sprzedano (osiągnięcia)
+    public AchievementManager achievementManager;
 
     private string saveFilePath;
     private float autoSaveTimer;
@@ -68,6 +70,21 @@ public class InventoryAndSaveManager : MonoBehaviour
 #endif
     }
 
+    // Kilka przedmiotów naraz (np. łup z bitwy) — jeden zapis i jedno odświeżenie UI
+    public void AddItemsToInventory(List<DroppedItem> items)
+    {
+        if (items == null || items.Count == 0) return;
+        bool newCollected = false;
+        foreach (DroppedItem item in items)
+        {
+            playerInventory.Add(item);
+            if (item.baseSkin != null && collectedSkins.Add(item.baseSkin.name)) newCollected = true;
+        }
+        if (newCollected) OnCollectionsChanged?.Invoke();
+        SaveGame();
+        OnInventoryChanged?.Invoke();
+    }
+
     public void AddItemToInventory(DroppedItem newItem)
     {
         playerInventory.Add(newItem);
@@ -83,6 +100,7 @@ public class InventoryAndSaveManager : MonoBehaviour
         {
             playerInventory.Remove(itemToSell);
             economyManager.AddCredits(itemToSell.finalPrice);
+            OnItemsSold?.Invoke(1);
             SaveGame();
             OnInventoryChanged?.Invoke();
             Debug.Log($"SPRZEDANO: {itemToSell.baseSkin.name} za +${itemToSell.finalPrice:F2} | Portfel: ${economyManager.credits:F2} | Zostało skinów: {playerInventory.Count}");
@@ -106,13 +124,15 @@ public class InventoryAndSaveManager : MonoBehaviour
     public double SellItems(List<DroppedItem> items)
     {
         double total = 0;
+        int sold = 0;
         foreach (DroppedItem item in items)
         {
-            if (playerInventory.Remove(item)) total += item.finalPrice;
+            if (playerInventory.Remove(item)) { total += item.finalPrice; sold++; }
         }
-        if (total <= 0) return 0;
+        if (sold == 0) return 0;
         total = Math.Round(total, 2);
         economyManager.AddCredits(total);
+        OnItemsSold?.Invoke(sold);
         SaveGame();
         OnInventoryChanged?.Invoke();
         Debug.Log($"SPRZEDANO {items.Count} przedmiotów za +${total:F2}");
@@ -124,8 +144,10 @@ public class InventoryAndSaveManager : MonoBehaviour
         if (playerInventory.Count == 0) return;
 
         double total = GetTotalValue();
+        int sold = playerInventory.Count;
         playerInventory.Clear();
         economyManager.AddCredits(total);
+        OnItemsSold?.Invoke(sold);
         SaveGame();
         OnInventoryChanged?.Invoke();
         Debug.Log($"SPRZEDANO WSZYSTKO za +${total:F2} | Portfel: ${economyManager.credits:F2}");
@@ -243,6 +265,8 @@ public class InventoryAndSaveManager : MonoBehaviour
             claimedCollections = claimedCollections,
             xp = rankManager != null ? rankManager.xp : 0,
             clicksTowardXp = rankManager != null ? rankManager.clicksTowardXp : 0,
+            achievementStats = achievementManager != null ? achievementManager.stats : null,
+            claimedAchievements = achievementManager != null ? achievementManager.GetClaimedList() : new List<string>(),
             lastSaveTime = DateTime.UtcNow.ToBinary().ToString()
         };
 
@@ -281,6 +305,7 @@ public class InventoryAndSaveManager : MonoBehaviour
             }
             if (rankManager != null) rankManager.SetState(data.xp, data.clicksTowardXp);
             RelinkSkinsWithDatabase();
+            if (achievementManager != null) achievementManager.SetState(data.achievementStats, data.claimedAchievements);
 
             // Obliczanie zarobków Offline z Botów
             if (!string.IsNullOrEmpty(data.lastSaveTime) && economyManager.botLevel > 0)
@@ -319,6 +344,7 @@ public class InventoryAndSaveManager : MonoBehaviour
         collectedSkins = new HashSet<string>();
         claimedCollections = new List<string>();
         if (rankManager != null) rankManager.SetState(0, 0);
+        if (achievementManager != null) achievementManager.SetState(null, null);
 
         if (databaseManager != null && databaseManager.loadedDatabase != null && databaseManager.loadedDatabase.cases.Count > 0)
         {

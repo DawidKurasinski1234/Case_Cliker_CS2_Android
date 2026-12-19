@@ -24,6 +24,7 @@ public class CaseOpener : MonoBehaviour
     public float caseSellRatio = 0.5f;
 
     public event Action<WeaponCase> OnCaseDropped;
+    public event Action<WeaponCase, DroppedItem> OnCaseOpened; // osiągnięcia
 
     void Start()
     {
@@ -212,10 +213,17 @@ public class CaseOpener : MonoBehaviour
         DroppedItem reward = OpenCase(targetCase);
         inventoryManager.AddItemToInventory(reward);
         if (rankManager != null) rankManager.AddXp(rankManager.xpPerCaseOpened);
+        OnCaseOpened?.Invoke(targetCase, reward);
 
         string stTag = reward.isStatTrak ? "[StatTrak™] " : "";
         Debug.Log($"OTWARTO {targetCase.name}: {stTag}{reward.baseSkin.name} ({reward.wear}) -> Wartość: ${reward.finalPrice:F2}");
         return reward;
+    }
+
+    // Otwarcie poza TryOpenCase (np. w bitwie) — tylko powiadomienie dla osiągnięć
+    public void NotifyOpened(WeaponCase targetCase, DroppedItem item)
+    {
+        OnCaseOpened?.Invoke(targetCase, item);
     }
 
     // Losowanie skina z danej skrzynki (rzadkość wg szans CS2 + Szczęście). Używane przy otwieraniu

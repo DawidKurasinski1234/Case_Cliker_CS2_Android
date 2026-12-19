@@ -9,7 +9,7 @@ using UnityEngine.UI;
 
 // Łączy UI sceny z logiką gry. Referencje ustawia narzędzie Tools > Case Clicker > Setup Scene
 // (Assets/Editor/SceneSetup.cs). Przyciski są podpinane w kodzie (Awake), nie w Inspektorze.
-public class UIManager : MonoBehaviour
+public partial class UIManager : MonoBehaviour
 {
     [Header("Managery")]
     public EconomyManager economy;
@@ -20,9 +20,10 @@ public class UIManager : MonoBehaviour
     public UpgraderManager upgrader;
     public RankManager rank;
     public TradeUpManager tradeUp;
+    public AchievementManager achievements;
 
     // Indeksy zakładek (kolejność w panels / tabButtons)
-    public const int TabClicker = 0, TabUpgrades = 1, TabCases = 2, TabInventory = 3, TabMinigames = 4, TabShop = 5, TabSettings = 6;
+    public const int TabClicker = 0, TabUpgrades = 1, TabCases = 2, TabInventory = 3, TabMinigames = 4, TabShop = 5, TabAchievements = 6, TabSettings = 7;
 
     [Header("Zakładki (kolejność: Zarabiaj, Ulepszenia, Skrzynki, Ekwipunek, Minigry, Sklep)")]
     public GameObject[] panels;
@@ -134,6 +135,10 @@ public class UIManager : MonoBehaviour
     [Header("Panel: Ekwipunek")]
     public RectTransform inventoryGrid;
     public TMP_Text inventorySummaryText;
+
+    [Header("Panel: Osiągnięcia")]
+    public RectTransform achievementsGrid;   // karty budowane w runtime
+    public TMP_Text achievementsSummaryText;
 
     [Header("Panel: Ustawienia")]
     public TMP_Text settingsPricesText;
@@ -313,6 +318,10 @@ public class UIManager : MonoBehaviour
             Hook(multiplierButtons[i], () => SelectMultiplier(index));
         }
         Hook(spinBtn, OnSpin);
+        InitCoinflip();
+        InitCrash();
+        InitBattle();
+        InitJackpot();
         if (caseCategoryButtons != null)
             for (int i = 0; i < caseCategoryButtons.Length; i++) { int index = i; Hook(caseCategoryButtons[i], () => SelectCaseCategory(index)); }
         if (keyBuyButtons != null)
@@ -327,9 +336,9 @@ public class UIManager : MonoBehaviour
         }
         Hook(creditModeBtn, () => SetUpgraderMode(false));
         Hook(skinModeBtn, () => SetUpgraderMode(true));
-        Hook(pickSkinsBtn, OpenSkinPicker);
+        Hook(pickSkinsBtn, () => OpenSkinPicker(upgradeBet, upgrader.maxBetItems, RecomputeTargets));
         Hook(skinPickerDoneBtn, CloseSkinPicker);
-        Hook(skinPickerClearBtn, () => { upgradeBet.Clear(); RefreshSkinPicker(); });
+        Hook(skinPickerClearBtn, () => { pickerSelection.Clear(); RefreshSkinPicker(); });
         Hook(targetPrevBtn, () => CycleTarget(-1));
         Hook(targetNextBtn, () => CycleTarget(1));
 
@@ -353,6 +362,11 @@ public class UIManager : MonoBehaviour
             rank.OnRankUp += HandleRankUp;
         }
         if (caseOpener != null) caseOpener.OnCaseDropped += HandleCaseDropped;
+        if (achievements != null)
+        {
+            achievements.OnAchievementCompleted += HandleAchievementCompleted;
+            achievements.OnAchievementsChanged += HandleAchievementsChanged;
+        }
 
         if (rewardPopup != null) rewardPopup.SetActive(false);
         if (toastText != null) toastText.gameObject.SetActive(false);
@@ -373,6 +387,7 @@ public class UIManager : MonoBehaviour
         SelectMultiplier(selectedMultiplier);
         SetUpgraderMode(false);
         SelectMinigame(0);
+        RefreshAchievementsTab();
         RefreshHud();
     }
 
@@ -390,10 +405,17 @@ public class UIManager : MonoBehaviour
             rank.OnRankUp -= HandleRankUp;
         }
         if (caseOpener != null) caseOpener.OnCaseDropped -= HandleCaseDropped;
+        if (achievements != null)
+        {
+            achievements.OnAchievementCompleted -= HandleAchievementCompleted;
+            achievements.OnAchievementsChanged -= HandleAchievementsChanged;
+        }
     }
 
     void Update()
     {
+        UpdateCrashFrame(); // wykres Crasha — co klatkę, tylko gdy runda trwa i widok jest otwarty
+
         // Odświeżanie tekstów 10x na sekundę zamiast co klatkę — mniej śmieci dla GC na telefonie
         hudTimer -= Time.unscaledDeltaTime;
         if (hudTimer > 0f) return;
@@ -404,14 +426,14 @@ public class UIManager : MonoBehaviour
         if (currentTab == TabUpgrades) RefreshUpgrades();
         if (currentTab == TabCases) RefreshCaseButtons();
         if (buyManyPopup != null && buyManyPopup.activeSelf) RefreshBuyMany();
-        if (currentTab == TabMinigames) RefreshUpgraderInfo();
+        if (currentTab == TabMinigames) RefreshCurrentMinigame();
     }
 
     // ---------------------------------------------------------------- zakładki
 
     public void ShowTab(int index)
     {
-        if (isSpinning && index != TabMinigames) return; // nie zamykamy Upgradera w trakcie kręcenia
+        if (MinigameBusy && index != TabMinigames) return; // nie zamykamy minigry w trakcie rundy
         if (contractMode && index != TabInventory) ToggleContractMode(); // wyjście z zakładki zamyka kontrakt
         if (collectionsMode && index != TabInventory) ToggleCollections(); // ... i kolekcje
         if (selectMode && index != TabInventory) ToggleSelectMode();      // ... i zaznaczanie
@@ -446,8 +468,144 @@ public class UIManager : MonoBehaviour
         if (index == TabClicker) RefreshClickInfo();
         if (index == TabUpgrades) RefreshUpgrades();
         if (index == TabCases) RefreshCase();
-        if (index == TabMinigames) RefreshUpgraderInfo();
+        if (index == TabMinigames) RefreshCurrentMinigame();
         if (index == TabSettings) RefreshSettings();
+        if (index == TabAchievements) RefreshAchievements();
+    }
+
+    // ---------------------------------------------------------------- panel Osiągnięcia
+
+    private readonly Queue<AchievementDef> achievementToasts = new Queue<AchievementDef>();
+    private float nextAchievementToastTime;
+
+    // Osiągnięcie bywa ukończone w chwili losowania (przed animacją) — toast czeka, aż ruletka / koło się zatrzyma
+    private void HandleAchievementCompleted(AchievementDef a) => achievementToasts.Enqueue(a);
+
+    private void FlushAchievementToasts()
+    {
+        if (achievementToasts.Count == 0 || isRolling || MinigameBusy || Time.unscaledTime < nextAchievementToastTime) return;
+        AchievementDef a = achievementToasts.Dequeue();
+        ShowToast($"OSIĄGNIĘCIE: {a.title}!   Odbierz nagrodę w zakładce Osiągnięcia", GoldColor, 3f);
+        nextAchievementToastTime = Time.unscaledTime + 3.2f;
+    }
+
+    private void HandleAchievementsChanged()
+    {
+        RefreshAchievementsTab();
+        if (currentTab == TabAchievements) RefreshAchievements();
+    }
+
+    // Licznik nagród do odebrania na kafelku zakładki
+    private void RefreshAchievementsTab()
+    {
+        if (achievements == null || tabButtons == null || tabButtons.Length <= TabAchievements) return;
+        int claimable = achievements.ClaimableCount;
+        SetButtonLabel(tabButtons[TabAchievements], claimable > 0 ? $"OSIĄGNIĘCIA <color=#E4AE39>({claimable})</color>" : "OSIĄGNIĘCIA");
+    }
+
+    private void RefreshAchievements()
+    {
+        if (achievements == null || achievementsGrid == null) return;
+        SetText(achievementsSummaryText,
+            $"Ukończone: <color=#E4AE39>{achievements.CompletedCount}/{AchievementManager.All.Length}</color>" +
+            (achievements.ClaimableCount > 0 ? $"      Do odebrania: <color=#8FD166>{achievements.ClaimableCount}</color>" : ""));
+
+        for (int i = achievementsGrid.childCount - 1; i >= 0; i--) Destroy(achievementsGrid.GetChild(i).gameObject);
+
+        // Najpierw do odebrania, potem w toku (wg postępu), na końcu odebrane
+        IEnumerable<AchievementDef> ordered = AchievementManager.All
+            .OrderBy(a => achievements.IsClaimed(a) ? 2 : achievements.IsComplete(a) ? 0 : 1)
+            .ThenByDescending(a => achievements.IsClaimed(a) ? 0 : Math.Min(1.0, achievements.GetProgress(a) / a.target));
+        foreach (AchievementDef a in ordered) CreateAchievementCard(a);
+    }
+
+    private void CreateAchievementCard(AchievementDef a)
+    {
+        bool complete = achievements.IsComplete(a);
+        bool claimed = achievements.IsClaimed(a);
+        double progress = achievements.GetProgress(a);
+        float fraction = (float)Math.Min(1.0, progress / a.target);
+
+        GameObject card = NewUIObject("AchievementCard", achievementsGrid);
+        Image bg = card.AddComponent<Image>();
+        bg.sprite = cardSprite;
+        bg.type = Image.Type.Sliced;
+        bg.pixelsPerUnitMultiplier = 3f;
+        bg.color = complete && !claimed ? new Color(0.89f, 0.68f, 0.22f, 0.16f) : new Color(1f, 1f, 1f, claimed ? 0.04f : 0.07f);
+
+        // pasek z lewej: złoty = ukończone
+        Image accent = NewUIObject("Accent", card.transform).AddComponent<Image>();
+        Stretch(accent.rectTransform, Vector2.zero, new Vector2(0f, 1f), new Vector2(0f, 8f), new Vector2(6f, -8f));
+        accent.color = complete ? GoldColor : new Color(1f, 1f, 1f, 0.15f);
+
+        TMP_Text title = CreateText("Title", card.transform, 26, TextAlignmentOptions.TopLeft);
+        Stretch(title.rectTransform, new Vector2(0f, 0.5f), new Vector2(0.72f, 1f), new Vector2(24f, 0f), new Vector2(0f, -12f));
+        title.text = a.title;
+        title.fontStyle = FontStyles.Bold;
+        title.color = claimed ? SubText : Color.white;
+        title.textWrappingMode = TextWrappingModes.NoWrap;
+        title.overflowMode = TextOverflowModes.Ellipsis;
+
+        TMP_Text desc = CreateText("Description", card.transform, 20, TextAlignmentOptions.TopLeft);
+        Stretch(desc.rectTransform, new Vector2(0f, 0.30f), new Vector2(0.72f, 0.62f), new Vector2(24f, 0f), Vector2.zero);
+        string reward = $"{Money(a.rewardCredits)}" + (a.rewardKeys > 0 ? $"  ·  {a.rewardKeys} {(a.rewardKeys == 1 ? "klucz" : a.rewardKeys < 5 ? "klucze" : "kluczy")}" : "") +
+                        (a.rewardXp > 0 ? $"  ·  {a.rewardXp} XP" : "");
+        desc.text = $"{a.description}     <color=#E4AE39>{reward}</color>";
+        desc.color = SubText;
+        desc.textWrappingMode = TextWrappingModes.NoWrap;
+        desc.overflowMode = TextOverflowModes.Ellipsis;
+
+        // pasek postępu
+        Image barBg = NewUIObject("ProgressBg", card.transform).AddComponent<Image>();
+        Stretch(barBg.rectTransform, new Vector2(0f, 0.12f), new Vector2(0.72f, 0.24f), new Vector2(24f, 0f), Vector2.zero);
+        barBg.color = new Color(0f, 0f, 0f, 0.35f);
+        Image barFill = NewUIObject("ProgressFill", barBg.transform).AddComponent<Image>();
+        Stretch(barFill.rectTransform, Vector2.zero, new Vector2(fraction, 1f));
+        barFill.color = complete ? GoldColor : new Color(0.42f, 0.66f, 0.85f);
+
+        Button claim = NewUIObject("ClaimBtn", card.transform).AddComponent<Button>();
+        Image claimBg = claim.gameObject.AddComponent<Image>();
+        claimBg.sprite = cardSprite;
+        claimBg.type = Image.Type.Sliced;
+        claimBg.pixelsPerUnitMultiplier = 3f;
+        claim.targetGraphic = claimBg;
+        Stretch((RectTransform)claim.transform, new Vector2(0.75f, 0.2f), new Vector2(1f, 0.8f), Vector2.zero, new Vector2(-18f, 0f));
+        TMP_Text claimText = CreateText("Label", claim.transform, 22, TextAlignmentOptions.Center);
+        Stretch(claimText.rectTransform, Vector2.zero, Vector2.one);
+        claimText.fontStyle = FontStyles.Bold;
+
+        string progressLabel = a.stat == AchievementStat.BestDrop || a.stat == AchievementStat.JackpotPot ? $"{Money(Math.Min(progress, a.target))} / {Money(a.target)}"
+            : a.stat == AchievementStat.CrashCashout ? $"x{progress.ToString("0.00", Inv)} / x{a.target.ToString("0", Inv)}"
+            : a.stat == AchievementStat.Rank ? (complete ? "ZDOBYTA" : $"{RankManager.GetRankName((int)progress)}")
+            : $"{Math.Min(progress, a.target):N0} / {a.target:N0}";
+        if (claimed)
+        {
+            claimBg.color = new Color(1f, 1f, 1f, 0.06f);
+            claimText.text = "ODEBRANO";
+            claimText.color = MoneyGreen;
+            claim.interactable = false;
+        }
+        else if (complete)
+        {
+            claimBg.color = new Color(0.33f, 0.55f, 0.24f, 1f);
+            claimText.text = "ODBIERZ";
+            claimText.color = Color.white;
+            claim.onClick.AddListener(() => OnClaimAchievement(a));
+        }
+        else
+        {
+            claimBg.color = new Color(1f, 1f, 1f, 0.06f);
+            claimText.text = progressLabel;
+            claimText.color = SubText;
+            claim.interactable = false;
+        }
+    }
+
+    private void OnClaimAchievement(AchievementDef a)
+    {
+        if (!achievements.TryClaim(a)) return;
+        ShowToast($"Nagroda odebrana: {a.title}", MoneyGreen);
+        RefreshHud();
     }
 
     // ---------------------------------------------------------------- panel Ustawienia
@@ -466,20 +624,42 @@ public class UIManager : MonoBehaviour
             $"<size=85%><color=#AEB8C9>Ceny odświeżają się automatycznie co {hours.ToString("0", Inv)} h po uruchomieniu gry</color></size>");
     }
 
-    private static readonly string[] TabTitles = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP", "USTAWIENIA" };
-    private static readonly string[] MinigameNames = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT" };
+    private static readonly string[] TabTitles = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP", "OSIĄGNIĘCIA", "USTAWIENIA" };
+    private static readonly string[] MinigameNames = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT", "BITWY" };
 
     // Minigry: Upgrader działa, pozostałe na razie pokazują planszę „wkrótce”
+    // Minigry: 0 Upgrader, 1 Coinflip, 2 Crash, 3 Jackpot (na razie plansza „wkrótce”)
+    private const int GameUpgrader = 0, GameCoinflip = 1, GameCrash = 2, GameJackpot = 3, GameBattle = 4;
+    private int currentMinigame;
+
+    private bool MinigameBusy => isSpinning || coinFlipping || battleRunning || jackpotAnimating
+        || (crash != null && crash.IsRunning) || (jackpot != null && jackpot.IsActive);
+
     private void SelectMinigame(int index)
     {
-        if (isSpinning) return;
+        if (MinigameBusy) return;
+        currentMinigame = index;
         if (minigameButtons != null)
             for (int i = 0; i < minigameButtons.Length; i++) SetSelected(minigameButtons[i], i == index);
-        if (upgraderView != null) upgraderView.SetActive(index == 0);
-        if (minigameSoonView != null) minigameSoonView.SetActive(index != 0);
-        if (index != 0 && index < MinigameNames.Length)
+        if (upgraderView != null) upgraderView.SetActive(index == GameUpgrader);
+        if (coinflipView != null) coinflipView.SetActive(index == GameCoinflip);
+        if (crashView != null) crashView.SetActive(index == GameCrash);
+        if (battleView != null) battleView.SetActive(index == GameBattle);
+        if (jackpotView != null) jackpotView.SetActive(index == GameJackpot);
+        bool soon = false;
+        if (minigameSoonView != null) minigameSoonView.SetActive(soon);
+        if (soon && index < MinigameNames.Length)
             SetText(minigameSoonText, $"<size=140%><b>{MinigameNames[index]}</b></size>\n<color=#AEB8C9>Ta minigra pojawi się wkrótce</color>");
-        if (index == 0) RefreshUpgraderInfo();
+        RefreshCurrentMinigame();
+    }
+
+    private void RefreshCurrentMinigame()
+    {
+        if (currentMinigame == GameUpgrader) RefreshUpgraderInfo();
+        else if (currentMinigame == GameCoinflip) RefreshCoinflip();
+        else if (currentMinigame == GameCrash) RefreshCrash();
+        else if (currentMinigame == GameBattle) RefreshBattle();
+        else if (currentMinigame == GameJackpot) RefreshJackpot();
     }
 
     // ---------------------------------------------------------------- HUD
@@ -487,6 +667,7 @@ public class UIManager : MonoBehaviour
     private void RefreshHud()
     {
         if (economy == null) return;
+        FlushAchievementToasts();
 
         SetText(creditsText, MoneyBalance(economy.credits - pendingPayout));
         if (keysView != null && keysView.activeInHierarchy) RefreshKeysView();
@@ -1084,9 +1265,10 @@ public class UIManager : MonoBehaviour
     }
 
     // Jeden pasek: ciemna ramka, maska, pasek kafelków i złoty znacznik na środku
-    private RouletteLane CreateRouletteLane(WeaponCase c, DroppedItem reward, float y, float height, float tileWidth, float duration)
+    private RouletteLane CreateRouletteLane(WeaponCase c, DroppedItem reward, float y, float height, float tileWidth, float duration,
+        RectTransform parent = null)
     {
-        GameObject frame = NewUIObject("Lane", rouletteLanesRoot);
+        GameObject frame = NewUIObject("Lane", parent != null ? parent : rouletteLanesRoot);
         RectTransform frameRt = (RectTransform)frame.transform;
         frameRt.anchorMin = new Vector2(0f, 0.5f);
         frameRt.anchorMax = new Vector2(1f, 0.5f);
@@ -2435,9 +2617,20 @@ public class UIManager : MonoBehaviour
 
     // ---- okienko wyboru skinów (kafelki jak w ekwipunku, klik = zaznacz / odznacz)
 
-    private void OpenSkinPicker()
+    // Okienko wyboru skinów — wspólne dla Upgradera i Crasha: zaznaczenie trafia do podanej listy,
+    // po zamknięciu wołane jest onClosed
+    private List<DroppedItem> pickerSelection = new List<DroppedItem>();
+    private int pickerMax = 10;
+    private Action pickerClosed;
+
+    private void OpenSkinPicker(List<DroppedItem> selection, int maxItems, Action onClosed)
     {
-        if (isSpinning || skinPickerPopup == null || skinPickerGrid == null) return;
+        // W trakcie odliczania Jackpota można dorzucać skiny — tam blokuje tylko samo losowanie
+        bool jackpotCountdown = jackpot != null && jackpot.IsActive && !jackpotAnimating;
+        if ((MinigameBusy && !jackpotCountdown) || skinPickerPopup == null || skinPickerGrid == null) return;
+        pickerSelection = selection;
+        pickerMax = maxItems;
+        pickerClosed = onClosed;
         if (inventory.playerInventory.Count == 0)
         {
             ShowToast("Ekwipunek jest pusty", ErrorRed);
@@ -2457,14 +2650,14 @@ public class UIManager : MonoBehaviour
 
     private void TogglePickerItem(DroppedItem item)
     {
-        if (!upgradeBet.Remove(item))
+        if (!pickerSelection.Remove(item))
         {
-            if (upgradeBet.Count >= upgrader.maxBetItems)
+            if (pickerSelection.Count >= pickerMax)
             {
-                ShowToast($"Maksymalnie {upgrader.maxBetItems} skinów naraz", ErrorRed);
+                ShowToast($"Maksymalnie {pickerMax} skinów naraz", ErrorRed);
                 return;
             }
-            upgradeBet.Add(item);
+            pickerSelection.Add(item);
         }
         RefreshSkinPicker();
     }
@@ -2473,21 +2666,23 @@ public class UIManager : MonoBehaviour
     {
         foreach (InventoryCard card in pickerCards)
         {
-            bool selected = upgradeBet.Contains(card.item);
+            bool selected = pickerSelection.Contains(card.item);
             card.outline.effectColor = selected ? SelectBlue : TileBorder;
             card.outline.effectDistance = selected ? new Vector2(3f, -3f) : new Vector2(1f, -1f);
             if (card.selectedMark != null) card.selectedMark.SetActive(selected);
         }
         SetText(skinPickerInfoText,
-            $"Wybrano {upgradeBet.Count}/{upgrader.maxBetItems}   —   wartość wkładu: <color=#8FD166>{Money(UpgradeBetValue)}</color>");
+            $"Wybrano {pickerSelection.Count}/{pickerMax}   —   wartość wkładu: <color=#8FD166>{Money(SumValue(pickerSelection))}</color>");
     }
 
     private void CloseSkinPicker()
     {
         if (skinPickerPopup != null) skinPickerPopup.SetActive(false);
         ClearSkinPickerGrid();
-        RecomputeTargets();
+        pickerClosed?.Invoke();
     }
+
+    private static double SumValue(List<DroppedItem> items) => Math.Round(items.Sum(i => (double)i.finalPrice), 2);
 
     private void ClearSkinPickerGrid()
     {
