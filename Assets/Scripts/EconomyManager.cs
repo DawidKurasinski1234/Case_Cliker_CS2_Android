@@ -42,9 +42,11 @@ public class EconomyManager : MonoBehaviour
     [Header("Combo")]
     public float currentComboMultiplier = 1.0f;
     public float maxComboMultiplier = 2.0f;
-    public float comboStep = 0.01f;         // 100 kliknięć z rzędu do pełnego x2
-    public float comboDecayTimer = 0f;
-    public float comboDecayDuration = 1.5f; // Po 1.5s bez klikania combo spada
+    public float comboStep = 0.005f;        // 200 kliknięć z rzędu do pełnego x2
+    [Tooltip("Po ilu sekundach bez klikania combo zaczyna spadać")]
+    public float comboDecayDelay = 1.0f;
+    [Tooltip("Ile mnożnika ubywa na sekundę przerwy (0.25 = z x2 do x1 w 4 s)")]
+    public float comboDecayPerSecond = 0.25f;
 
     [Header("Fever Time (Rush B)")]
     public float feverProgress = 0f;          // naładowanie paska (w kliknięciach)
@@ -86,7 +88,6 @@ public class EconomyManager : MonoBehaviour
         timeSinceLastClick = 0f;
 
         // 1. Podbijanie Combo
-        comboDecayTimer = comboDecayDuration;
         currentComboMultiplier = Mathf.Min(maxComboMultiplier, currentComboMultiplier + comboStep);
 
         // 2. Ładowanie paska Fever Time (jeśli nie jest już aktywny)
@@ -123,14 +124,10 @@ public class EconomyManager : MonoBehaviour
 
     private void HandleComboAndFever()
     {
-        // Spadek Combo po przerwie w klikaniu
-        if (comboDecayTimer > 0)
+        // Łagodny spadek Combo: po krótkiej przerwie mnożnik stopniowo maleje do x1 (zamiast natychmiastowego zerowania)
+        if (timeSinceLastClick > comboDecayDelay && currentComboMultiplier > 1f)
         {
-            comboDecayTimer -= Time.deltaTime;
-            if (comboDecayTimer <= 0)
-            {
-                currentComboMultiplier = 1.0f;
-            }
+            currentComboMultiplier = Mathf.Max(1f, currentComboMultiplier - comboDecayPerSecond * Time.deltaTime);
         }
 
         bool idle = timeSinceLastClick > feverDecayDelay;

@@ -35,6 +35,14 @@ public class UIManager : MonoBehaviour
     [Header("Górny HUD")]
     public TMP_Text creditsText;
     public TMP_Text comboText;
+    [Tooltip("Nazwa otwartej zakładki na środku górnego paska (zamiast nagłówka w panelu)")]
+    public TMP_Text tabTitleText;
+    [Tooltip("Przełącznik minigier na górnym pasku (widoczny tylko w zakładce Minigry)")]
+    public GameObject minigameSwitcher;
+    public Button[] minigameButtons;   // UPGRADER, COINFLIP, CRASH, JACKPOT
+    public GameObject upgraderView;
+    public GameObject minigameSoonView;
+    public TMP_Text minigameSoonText;
     public TMP_Text toastText;
     public TMP_Text downloadStatusText; // postęp jednorazowego pobierania grafik
 
@@ -152,6 +160,33 @@ public class UIManager : MonoBehaviour
     public TMP_Text upgraderResultText;
     public Button spinBtn;
 
+    [Header("Upgrader: tryb skinów")]
+    public Button creditModeBtn;
+    public Button skinModeBtn;
+    public GameObject creditBetGroup;  // STAWKA + przyciski stawki (tryb kredytów)
+    public GameObject skinBetGroup;    // wybrane skiny + przycisk wyboru (tryb skinów)
+    public TMP_Text skinBetText;
+    public Button pickSkinsBtn;
+    public GameObject targetCard;      // proponowany przedmiot do wygrania
+    public Image targetImage;
+    public Image targetRarityBar;
+    public TMP_Text targetNameText;
+    public TMP_Text targetPriceText;
+    public Button targetPrevBtn;
+    public Button targetNextBtn;
+    [Tooltip("Koło w trybie kredytów: większe i bliżej sterowania (w trybie skinów zostaje pozycja ze sceny)")]
+    public Vector2 creditWheelPosition = new Vector2(-260f, -10f);
+    public float creditWheelScale = 1.25f;
+    private Vector2 skinWheelPosition;
+    private bool skinWheelPositionStored;
+
+    [Header("Okienko wyboru skinów do Upgradera")]
+    public GameObject skinPickerPopup;
+    public RectTransform skinPickerGrid;
+    public TMP_Text skinPickerInfoText;
+    public Button skinPickerClearBtn;
+    public Button skinPickerDoneBtn;
+
     [Header("Panel: Sklep")]
     public Button[] shopButtons;
     public TMP_Text shopInfoText;
@@ -267,6 +302,21 @@ public class UIManager : MonoBehaviour
             Hook(multiplierButtons[i], () => SelectMultiplier(index));
         }
         Hook(spinBtn, OnSpin);
+        if (minigameButtons != null)
+        {
+            for (int i = 0; i < minigameButtons.Length; i++)
+            {
+                int index = i;
+                Hook(minigameButtons[i], () => SelectMinigame(index));
+            }
+        }
+        Hook(creditModeBtn, () => SetUpgraderMode(false));
+        Hook(skinModeBtn, () => SetUpgraderMode(true));
+        Hook(pickSkinsBtn, OpenSkinPicker);
+        Hook(skinPickerDoneBtn, CloseSkinPicker);
+        Hook(skinPickerClearBtn, () => { upgradeBet.Clear(); RefreshSkinPicker(); });
+        Hook(targetPrevBtn, () => CycleTarget(-1));
+        Hook(targetNextBtn, () => CycleTarget(1));
 
         foreach (Button b in shopButtons)
         {
@@ -296,6 +346,7 @@ public class UIManager : MonoBehaviour
         if (buyManyPopup != null) buyManyPopup.SetActive(false);
         if (roulettePopup != null) roulettePopup.SetActive(false);
         if (multiRewardPopup != null) multiRewardPopup.SetActive(false);
+        if (skinPickerPopup != null) skinPickerPopup.SetActive(false);
         if (shopInfoText != null)
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
 
@@ -305,6 +356,8 @@ public class UIManager : MonoBehaviour
         RefreshRank();
         RefreshInventory();
         SelectMultiplier(selectedMultiplier);
+        SetUpgraderMode(false);
+        SelectMinigame(0);
         RefreshHud();
     }
 
@@ -363,10 +416,37 @@ public class UIManager : MonoBehaviour
             SetSelected(tabButtons[i], i == index);
         }
 
+        // Środek górnego paska: combo (Zarabiaj), przełącznik minigier (Minigry) albo nazwa zakładki
+        if (comboText != null && comboText.gameObject.activeSelf != (index == TabClicker))
+            comboText.gameObject.SetActive(index == TabClicker);
+        if (minigameSwitcher != null) minigameSwitcher.SetActive(index == TabMinigames);
+        if (tabTitleText != null)
+        {
+            bool showTitle = index != TabClicker && index != TabMinigames;
+            tabTitleText.gameObject.SetActive(showTitle);
+            if (showTitle) tabTitleText.text = index >= 0 && index < TabTitles.Length ? TabTitles[index] : "";
+        }
+
         if (index == TabClicker) RefreshClickInfo();
         if (index == TabUpgrades) RefreshUpgrades();
         if (index == TabCases) RefreshCase();
         if (index == TabMinigames) RefreshUpgraderInfo();
+    }
+
+    private static readonly string[] TabTitles = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP" };
+    private static readonly string[] MinigameNames = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT" };
+
+    // Minigry: Upgrader działa, pozostałe na razie pokazują planszę „wkrótce”
+    private void SelectMinigame(int index)
+    {
+        if (isSpinning) return;
+        if (minigameButtons != null)
+            for (int i = 0; i < minigameButtons.Length; i++) SetSelected(minigameButtons[i], i == index);
+        if (upgraderView != null) upgraderView.SetActive(index == 0);
+        if (minigameSoonView != null) minigameSoonView.SetActive(index != 0);
+        if (index != 0 && index < MinigameNames.Length)
+            SetText(minigameSoonText, $"<size=140%><b>{MinigameNames[index]}</b></size>\n<color=#AEB8C9>Ta minigra pojawi się wkrótce</color>");
+        if (index == 0) RefreshUpgraderInfo();
     }
 
     // ---------------------------------------------------------------- HUD
@@ -1176,6 +1256,7 @@ public class UIManager : MonoBehaviour
         // Z kontraktu wypadają przedmioty, których już nie ma (sprzedane / zużyte)
         contract.RemoveAll(i => !inventory.playerInventory.Contains(i));
         selection.RemoveAll(i => !inventory.playerInventory.Contains(i));
+        if (!isSpinning && upgradeBet.RemoveAll(i => !inventory.playerInventory.Contains(i)) > 0) RecomputeTargets();
 
         if (inventoryGrid == null) return;
         for (int i = inventoryGrid.childCount - 1; i >= 0; i--)
@@ -1187,7 +1268,7 @@ public class UIManager : MonoBehaviour
         // Najnowsze dropy na początku
         for (int i = count - 1; i >= 0; i--)
         {
-            inventoryCards.Add(CreateSkinCard(inventory.playerInventory[i]));
+            inventoryCards.Add(CreateSkinCard(inventory.playerInventory[i], inventoryGrid, OnInventoryCardClicked));
         }
         RefreshContract();
     }
@@ -1692,12 +1773,12 @@ public class UIManager : MonoBehaviour
 
     // Kafelek przedmiotu: szary gradient z obrazkiem, pasek rzadkości pod obrazkiem, a pod nim
     // nazwa broni (pogrubiona) i nazwa skina. Cena i stan w rogach obrazka. Kliknięcie = podgląd z opcją sprzedaży.
-    private InventoryCard CreateSkinCard(DroppedItem item)
+    private InventoryCard CreateSkinCard(DroppedItem item, RectTransform parent, Action<DroppedItem> onClick)
     {
         Color rarity = GetRarityColor(item.baseSkin.rarity);
         const float textFraction = 0.26f;
 
-        GameObject card = NewUIObject("SkinCard", inventoryGrid);
+        GameObject card = NewUIObject("SkinCard", parent);
         Image hit = card.AddComponent<Image>();
         hit.color = new Color(0f, 0f, 0f, 0f);
         CanvasGroup group = card.AddComponent<CanvasGroup>();
@@ -1705,7 +1786,7 @@ public class UIManager : MonoBehaviour
         Image tile = CreateTileArea(card.transform, textFraction, out Outline outline);
         Button cardBtn = card.AddComponent<Button>();
         cardBtn.targetGraphic = tile;
-        cardBtn.onClick.AddListener(() => OnInventoryCardClicked(item));
+        cardBtn.onClick.AddListener(() => onClick(item));
 
         Image icon = NewUIObject("Icon", tile.transform).AddComponent<Image>();
         Stretch(icon.rectTransform, new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.92f));
@@ -1826,12 +1907,21 @@ public class UIManager : MonoBehaviour
         }
 
         if (wheelPointer != null) wheelPointer.localEulerAngles = Vector3.zero;
+        if (skinMode) RecomputeTargets();
         RefreshUpgraderInfo();
     }
 
     private void RefreshUpgraderInfo()
     {
         if (upgrader == null) return;
+        // W trakcie kręcenia szansa i cel zostają takie, jak przy starcie (wkład jest już zabrany z ekwipunku)
+        if (isSpinning) return;
+
+        if (skinMode)
+        {
+            RefreshSkinUpgraderInfo();
+            return;
+        }
 
         float chance = upgrader.GetWinChance(SelectedMultiplierValue);
         if (chanceFill != null && !isSpinning) chanceFill.fillAmount = chance;
@@ -1845,6 +1935,11 @@ public class UIManager : MonoBehaviour
     private void OnSpin()
     {
         if (isSpinning) return;
+        if (skinMode)
+        {
+            OnSpinSkins();
+            return;
+        }
 
         UpgradeResult result = upgrader.Play(betAmount, SelectedMultiplierValue);
         if (result == null)
@@ -1854,19 +1949,30 @@ public class UIManager : MonoBehaviour
         }
 
         pendingPayout = result.payout;
-        StartCoroutine(SpinRoutine(result));
+        StartCoroutine(SpinRoutine(result.roll, result.winChance, () =>
+        {
+            pendingPayout = 0;
+            SetUpgraderResult(result.won ? $"WYGRANA! +{Money(result.payout)}" : $"PRZEGRANA  -{Money(result.bet)}", result.won);
+        }));
     }
 
-    private IEnumerator SpinRoutine(UpgradeResult result)
+    private void SetUpgraderResult(string text, bool won)
+    {
+        if (upgraderResultText == null) return;
+        upgraderResultText.text = text;
+        upgraderResultText.color = won ? MoneyGreen : ErrorRed;
+    }
+
+    // Wspólna animacja koła: wskazówka obraca się zgodnie z ruchem wskazówek zegara i ląduje na pozycji rzutu
+    private IEnumerator SpinRoutine(float roll, float winChance, Action onFinished)
     {
         isSpinning = true;
         SetUpgraderControlsInteractable(false);
         SetText(upgraderResultText, "");
-        if (chanceFill != null) chanceFill.fillAmount = result.winChance;
+        if (chanceFill != null) chanceFill.fillAmount = winChance;
 
-        // Wskazówka obraca się zgodnie z ruchem wskazówek zegara (ujemny kąt Z) i ląduje na pozycji rzutu
         float startAngle = wheelPointer != null ? -Mathf.Repeat(-wheelPointer.localEulerAngles.z, 360f) : 0f;
-        float endAngle = -(360f * 5f + result.roll * 360f);
+        float endAngle = -(360f * 5f + roll * 360f);
         const float duration = 2.8f;
 
         for (float t = 0f; t < duration; t += Time.deltaTime)
@@ -1877,15 +1983,9 @@ public class UIManager : MonoBehaviour
         }
         if (wheelPointer != null) wheelPointer.localEulerAngles = new Vector3(0f, 0f, endAngle);
 
-        pendingPayout = 0;
-        if (upgraderResultText != null)
-        {
-            upgraderResultText.text = result.won ? $"WYGRANA! +{Money(result.payout)}" : $"PRZEGRANA  -{Money(result.bet)}";
-            upgraderResultText.color = result.won ? MoneyGreen : ErrorRed;
-        }
-
         isSpinning = false;
         SetUpgraderControlsInteractable(true);
+        onFinished?.Invoke();
         RefreshHud();
         RefreshUpgraderInfo();
     }
@@ -1895,6 +1995,214 @@ public class UIManager : MonoBehaviour
         foreach (Button b in betButtons) if (b != null) b.interactable = value;
         foreach (Button b in multiplierButtons) if (b != null) b.interactable = value;
         if (spinBtn != null) spinBtn.interactable = value;
+        if (creditModeBtn != null) creditModeBtn.interactable = value;
+        if (skinModeBtn != null) skinModeBtn.interactable = value;
+        if (pickSkinsBtn != null) pickSkinsBtn.interactable = value;
+        if (targetPrevBtn != null) targetPrevBtn.interactable = value;
+        if (targetNextBtn != null) targetNextBtn.interactable = value;
+    }
+
+    // ---------------------------------------------------------------- Upgrader: tryb skinów
+
+    private bool skinMode;
+    private readonly List<DroppedItem> upgradeBet = new List<DroppedItem>();
+    private List<UpgradeTarget> upgradeTargets = new List<UpgradeTarget>();
+    private int targetIndex;
+    private readonly List<InventoryCard> pickerCards = new List<InventoryCard>();
+
+    private double UpgradeBetValue => Math.Round(upgradeBet.Sum(i => (double)i.finalPrice), 2);
+    private UpgradeTarget CurrentTarget =>
+        upgradeTargets.Count > 0 ? upgradeTargets[Mathf.Clamp(targetIndex, 0, upgradeTargets.Count - 1)] : null;
+
+    private void SetUpgraderMode(bool skins)
+    {
+        if (isSpinning) return;
+        skinMode = skins;
+        SetSelected(creditModeBtn, !skins);
+        SetSelected(skinModeBtn, skins);
+        if (creditBetGroup != null) creditBetGroup.SetActive(!skins);
+        if (skinBetGroup != null) skinBetGroup.SetActive(skins);
+        if (targetCard != null) targetCard.SetActive(skins);
+        LayoutWheel(skins);
+        SetText(upgraderResultText, "");
+        if (skins) RecomputeTargets();
+        RefreshUpgraderInfo();
+    }
+
+    private void LayoutWheel(bool skins)
+    {
+        RectTransform wheel = wheelPointer != null ? wheelPointer.parent as RectTransform : null;
+        if (wheel == null) return;
+        if (!skinWheelPositionStored)
+        {
+            skinWheelPosition = wheel.anchoredPosition; // pozycja z SceneSetup = układ dla trybu skinów
+            skinWheelPositionStored = true;
+        }
+        wheel.anchoredPosition = skins ? skinWheelPosition : creditWheelPosition;
+        wheel.localScale = Vector3.one * (skins ? 1f : creditWheelScale);
+    }
+
+    // Propozycje celu przeliczane tylko przy zmianie wkładu / mnożnika (nie co klatkę)
+    private void RecomputeTargets()
+    {
+        upgradeTargets = upgradeBet.Count > 0 && upgrader != null
+            ? upgrader.GetTargetSuggestions(UpgradeBetValue, SelectedMultiplierValue)
+            : new List<UpgradeTarget>();
+
+        // Domyślnie przedmiot najbliższy wartości wkład x mnożnik
+        double wanted = UpgradeBetValue * SelectedMultiplierValue;
+        targetIndex = 0;
+        for (int i = 1; i < upgradeTargets.Count; i++)
+        {
+            if (Math.Abs(upgradeTargets[i].price - wanted) < Math.Abs(upgradeTargets[targetIndex].price - wanted)) targetIndex = i;
+        }
+        RefreshTargetCard();
+        RefreshUpgraderInfo();
+    }
+
+    private void CycleTarget(int delta)
+    {
+        if (upgradeTargets.Count == 0) return;
+        targetIndex = (targetIndex + delta + upgradeTargets.Count) % upgradeTargets.Count;
+        RefreshTargetCard();
+        RefreshUpgraderInfo();
+    }
+
+    private void RefreshTargetCard()
+    {
+        UpgradeTarget t = CurrentTarget;
+        if (targetImage != null) targetImage.enabled = false;
+        bool many = upgradeTargets.Count > 1;
+        if (targetPrevBtn != null) targetPrevBtn.gameObject.SetActive(many);
+        if (targetNextBtn != null) targetNextBtn.gameObject.SetActive(many);
+
+        if (t == null)
+        {
+            SetText(targetNameText, upgradeBet.Count == 0
+                ? "<color=#AEB8C9>Wybierz skiny,\na gra zaproponuje\nprzedmiot do wygrania</color>"
+                : "<color=#AEB8C9>Brak przedmiotu\nw tej cenie</color>");
+            SetText(targetPriceText, "");
+            if (targetRarityBar != null) targetRarityBar.color = new Color(1f, 1f, 1f, 0.1f);
+            return;
+        }
+
+        SplitSkinName(t.skin.name, out string weapon, out string skin);
+        SetText(targetNameText,
+            (t.statTrak ? "<color=#CF6A32>StatTrak™</color>\n" : "") +
+            $"<b>{weapon}</b>\n<color=#B8BFC9>{skin}</color>\n<size=80%><color=#AEB8C9>{t.wear}</color></size>");
+        SetText(targetPriceText, $"{Money(t.price)}   <size=70%><color=#AEB8C9>{targetIndex + 1}/{upgradeTargets.Count}</color></size>");
+        if (targetRarityBar != null) targetRarityBar.color = GetRarityColor(t.skin.rarity);
+        if (targetImage != null && market != null)
+        {
+            market.GetSkinSprite(t.skin, sprite =>
+            {
+                // Gracz mógł w międzyczasie przełączyć cel — pokazujemy tylko obrazek aktualnego
+                if (targetImage == null || sprite == null || CurrentTarget != t) return;
+                targetImage.sprite = sprite;
+                targetImage.enabled = true;
+            });
+        }
+    }
+
+    private void RefreshSkinUpgraderInfo()
+    {
+        double betValue = UpgradeBetValue;
+        UpgradeTarget t = CurrentTarget;
+        float chance = t != null ? upgrader.GetSkinWinChance(betValue, t.price) : 0f;
+
+        if (chanceFill != null && !isSpinning) chanceFill.fillAmount = chance;
+        SetText(chanceText, $"{(chance * 100f).ToString("F2", Inv)}%");
+        SetText(skinBetText, upgradeBet.Count == 0
+            ? "<color=#AEB8C9>nie wybrano skinów</color>"
+            : $"{upgradeBet.Count} szt.  —  {Money(betValue)}");
+        SetText(upgraderInfoText, t == null
+            ? $"Cel ≈ wartość skinów × x{SelectedMultiplierValue.ToString("0.0#", Inv)}"
+            : $"Wkład {Money(betValue)}  →  cel {Money(t.price)}  (x{(t.price / betValue).ToString("0.00", Inv)})     Szansa: {(chance * 100f).ToString("F2", Inv)}%");
+        if (spinBtn != null) spinBtn.interactable = !isSpinning && t != null && upgradeBet.Count > 0;
+    }
+
+    private void OnSpinSkins()
+    {
+        UpgradeTarget target = CurrentTarget;
+        isSpinning = true; // cel ma zostać na ekranie, gdy ekwipunek odświeży się po zabraniu wkładu
+        SkinUpgradeResult result = upgrader.PlaySkins(new List<DroppedItem>(upgradeBet), target, out string error);
+        isSpinning = false;
+        if (result == null)
+        {
+            ShowToast(error, ErrorRed);
+            return;
+        }
+
+        upgradeBet.Clear();
+        StartCoroutine(SpinRoutine(result.roll, result.winChance, () =>
+        {
+            SetUpgraderResult(result.won ? $"WYGRANA! {target.skin.name}" : $"PRZEGRANA  -{Money(result.betValue)}", result.won);
+            RecomputeTargets();
+            if (result.won) ShowReward(result.reward, false, "UPGRADE UDANY!");
+        }));
+    }
+
+    // ---- okienko wyboru skinów (kafelki jak w ekwipunku, klik = zaznacz / odznacz)
+
+    private void OpenSkinPicker()
+    {
+        if (isSpinning || skinPickerPopup == null || skinPickerGrid == null) return;
+        if (inventory.playerInventory.Count == 0)
+        {
+            ShowToast("Ekwipunek jest pusty", ErrorRed);
+            return;
+        }
+
+        ClearSkinPickerGrid();
+        foreach (DroppedItem item in inventory.playerInventory.OrderByDescending(i => i.finalPrice))
+        {
+            pickerCards.Add(CreateSkinCard(item, skinPickerGrid, TogglePickerItem));
+        }
+
+        skinPickerPopup.SetActive(true);
+        skinPickerPopup.transform.SetAsLastSibling();
+        RefreshSkinPicker();
+    }
+
+    private void TogglePickerItem(DroppedItem item)
+    {
+        if (!upgradeBet.Remove(item))
+        {
+            if (upgradeBet.Count >= upgrader.maxBetItems)
+            {
+                ShowToast($"Maksymalnie {upgrader.maxBetItems} skinów naraz", ErrorRed);
+                return;
+            }
+            upgradeBet.Add(item);
+        }
+        RefreshSkinPicker();
+    }
+
+    private void RefreshSkinPicker()
+    {
+        foreach (InventoryCard card in pickerCards)
+        {
+            bool selected = upgradeBet.Contains(card.item);
+            card.outline.effectColor = selected ? SelectBlue : TileBorder;
+            card.outline.effectDistance = selected ? new Vector2(3f, -3f) : new Vector2(1f, -1f);
+            if (card.selectedMark != null) card.selectedMark.SetActive(selected);
+        }
+        SetText(skinPickerInfoText,
+            $"Wybrano {upgradeBet.Count}/{upgrader.maxBetItems}   —   wartość wkładu: <color=#8FD166>{Money(UpgradeBetValue)}</color>");
+    }
+
+    private void CloseSkinPicker()
+    {
+        if (skinPickerPopup != null) skinPickerPopup.SetActive(false);
+        ClearSkinPickerGrid();
+        RecomputeTargets();
+    }
+
+    private void ClearSkinPickerGrid()
+    {
+        pickerCards.Clear();
+        if (skinPickerGrid == null) return;
+        for (int i = skinPickerGrid.childCount - 1; i >= 0; i--) Destroy(skinPickerGrid.GetChild(i).gameObject);
     }
 
     // ---------------------------------------------------------------- pomocnicze

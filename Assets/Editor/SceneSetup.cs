@@ -98,6 +98,8 @@ public static class SceneSetup
         market.databaseManager = database;
         market.inventoryManager = inventory;
         upgrader.economyManager = economy;
+        upgrader.databaseManager = database;
+        upgrader.inventoryManager = inventory;
         rank.economyManager = economy;
         economy.rankManager = rank;
         tradeUp.databaseManager = database;
@@ -166,6 +168,7 @@ public static class SceneSetup
         BuildBuyManyPopup(canvas, ui);
         BuildRoulette(canvas, ui);
         BuildMultiRewardPopup(canvas, ui);
+        BuildSkinPickerPopup(canvas, ui);
         BuildToast(canvas, ui);
 
         // Na starcie: tylko Panel_Clicker aktywny (UIManager i tak to wymusza w Start, pokazując jeden panel naraz)
@@ -289,6 +292,25 @@ public static class SceneSetup
         ui.comboText = Text(hud, "ComboText", "COMBO x1.00", 46, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
         SetRect(ui.comboText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 4), new Vector2(480, 80));
         ui.comboText.characterSpacing = 2;
+
+        // Na pozostałych zakładkach w tym samym miejscu: nazwa zakładki
+        ui.tabTitleText = Text(hud, "TabTitleText", "", 40, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.tabTitleText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 4), new Vector2(600, 70));
+        ui.tabTitleText.characterSpacing = 4;
+
+        // ... a w Minigrach przełącznik gier
+        Transform switcher = Child(hud, "MinigameSwitcher");
+        SetRect(switcher, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(720, 70));
+        ui.minigameSwitcher = switcher.gameObject;
+        string[] games = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT" };
+        ui.minigameButtons = new Button[games.Length];
+        for (int i = 0; i < games.Length; i++)
+        {
+            Button b = Btn(switcher, "Game" + i + "Btn", games[i], ButtonColor, 24);
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-270 + i * 180, 0), new Vector2(170, 62));
+            ui.minigameButtons[i] = b;
+        }
+        switcher.gameObject.SetActive(false);
     }
 
     private static void BuildClicker(Transform panel, UIManager ui)
@@ -523,13 +545,36 @@ public static class SceneSetup
         view.gameObject.SetActive(false);
     }
 
-    private static void BuildMinigames(Transform panel, UIManager ui)
+    private static void BuildMinigames(Transform minigamesPanel, UIManager ui)
     {
-        Header(panel, "UPGRADER");
+        // Każda minigra ma własny widok; stare elementy leżące bezpośrednio w panelu są usuwane
+        for (int i = minigamesPanel.childCount - 1; i >= 0; i--)
+        {
+            Transform c = minigamesPanel.GetChild(i);
+            if (c.name != "UpgraderView" && c.name != "MinigameSoonView") Object.DestroyImmediate(c.gameObject);
+        }
+
+        Transform soon = Child(minigamesPanel, "MinigameSoonView");
+        Stretch(soon);
+        ui.minigameSoonView = soon.gameObject;
+        ui.minigameSoonText = Text(soon, "SoonText", "", 44, TextAlignmentOptions.Center, TextColor);
+        Stretch(ui.minigameSoonText.transform);
+        soon.gameObject.SetActive(false);
+
+        Transform panel = Child(minigamesPanel, "UpgraderView");
+        Stretch(panel);
+        ui.upgraderView = panel.gameObject;
+
+        // Stare elementy stawki leżały bezpośrednio w panelu — teraz są w grupie CreditBetGroup
+        foreach (string old in new[] { "BetLabel", "BetText", "BetMinBtn", "BetHalfBtn", "BetDoubleBtn", "BetMaxBtn" })
+        {
+            Transform o = panel.Find(old);
+            if (o != null) Object.DestroyImmediate(o.gameObject);
+        }
 
         // ---- koło szansy (lewa strona)
         Transform wheel = Child(panel, "Wheel");
-        SetRect(wheel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360, -10), new Vector2(500, 500));
+        SetRect(wheel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-510, -10), new Vector2(460, 460));
 
         Transform ring = Child(wheel, "WheelBg");
         Stretch(ring);
@@ -547,55 +592,142 @@ public static class SceneSetup
         ui.chanceFill = fill;
 
         Transform pointer = Child(wheel, "Pointer");
-        SetRect(pointer, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(10, 250));
+        SetRect(pointer, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(10, 230));
         pointer.localEulerAngles = Vector3.zero;
         Img(pointer, GoldColor, roundedSprite, true).raycastTarget = false;
         ui.wheelPointer = (RectTransform)pointer;
 
         Transform center = Child(wheel, "WheelCenter");
-        SetRect(center, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(330, 330));
+        SetRect(center, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(300, 300));
         Img(center, BgColor, circleSprite).raycastTarget = false;
 
-        ui.chanceText = Text(center, "ChanceText", "46.00%", 54, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        ui.chanceText = Text(center, "ChanceText", "46.00%", 50, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
         Stretch(ui.chanceText.transform);
 
+        // ---- proponowany przedmiot do wygrania (tylko tryb skinów), między kołem a sterowaniem
+        Transform target = Child(panel, "TargetCard");
+        SetRect(target, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-55, 10), new Vector2(300, 440));
+        Img(target, Color.white, tileSprite).raycastTarget = false;
+        ui.targetCard = target.gameObject;
+
+        TextMeshProUGUI targetLabel = Text(target, "TargetLabel", "DO WYGRANIA", 22, TextAlignmentOptions.Center, MutedText, FontStyles.Bold);
+        SetRect(targetLabel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(280, 34));
+
+        Transform tImg = Child(target, "TargetImage");
+        SetRect(tImg, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -44), new Vector2(250, 170));
+        ui.targetImage = Img(tImg, Color.white);
+        ui.targetImage.preserveAspect = true;
+        ui.targetImage.raycastTarget = false;
+
+        Transform tBar = Child(target, "RarityBar");
+        SetRect(tBar, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), new Vector2(0, -220), new Vector2(-20, 6));
+        ui.targetRarityBar = Img(tBar, Color.white);
+        ui.targetRarityBar.raycastTarget = false;
+
+        ui.targetNameText = Text(target, "TargetNameText", "", 22, TextAlignmentOptions.Top, TextColor);
+        SetRect(ui.targetNameText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -234), new Vector2(280, 120));
+
+        ui.targetPriceText = Text(target, "TargetPriceText", "", 30, TextAlignmentOptions.Center, new Color(0.56f, 0.82f, 0.40f, 1f), FontStyles.Bold);
+        SetRect(ui.targetPriceText.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 76), new Vector2(280, 40));
+
+        ui.targetPrevBtn = Btn(target, "PrevBtn", "<", ButtonColor, 30);
+        SetRect(ui.targetPrevBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-72, 12), new Vector2(130, 56));
+        ui.targetNextBtn = Btn(target, "NextBtn", ">", ButtonColor, 30);
+        SetRect(ui.targetNextBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(72, 12), new Vector2(130, 56));
+
         // ---- sterowanie (prawa strona)
-        float cx = 400;
-        Label(panel, "BetLabel", "STAWKA", new Vector2(cx, 330));
-        ui.betText = Text(panel, "BetText", "$1.00", 56, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
-        SetRect(ui.betText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 270), new Vector2(640, 70));
+        float cx = 450;
+
+        ui.creditModeBtn = Btn(panel, "CreditModeBtn", "KREDYTY", ButtonColor, 26);
+        SetRect(ui.creditModeBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 125, 400), new Vector2(240, 66));
+        ui.skinModeBtn = Btn(panel, "SkinModeBtn", "SKINY", ButtonColor, 26);
+        SetRect(ui.skinModeBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx + 125, 400), new Vector2(240, 66));
+
+        // grupa stawki w kredytach
+        Transform creditGroup = Child(panel, "CreditBetGroup");
+        SetRect(creditGroup, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 250), new Vector2(700, 200));
+        ui.creditBetGroup = creditGroup.gameObject;
+
+        Label(creditGroup, "BetLabel", "STAWKA", new Vector2(0, 75));
+        ui.betText = Text(creditGroup, "BetText", "$1.00", 56, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.betText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(640, 70));
 
         string[] betNames = { "BetMinBtn", "BetHalfBtn", "BetDoubleBtn", "BetMaxBtn" };
         string[] betLabels = { "MIN", "1/2", "x2", "MAX" };
         ui.betButtons = new Button[4];
         for (int i = 0; i < 4; i++)
         {
-            Button b = Btn(panel, betNames[i], betLabels[i], ButtonColor, 30);
-            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 240 + i * 160, 175), new Vector2(145, 80));
+            Button b = Btn(creditGroup, betNames[i], betLabels[i], ButtonColor, 30);
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-240 + i * 160, -65), new Vector2(145, 76));
             ui.betButtons[i] = b;
         }
 
-        Label(panel, "MultiplierLabel", "MNOŻNIK", new Vector2(cx, 85));
+        // grupa wkładu ze skinów
+        Transform skinGroup = Child(panel, "SkinBetGroup");
+        SetRect(skinGroup, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, 250), new Vector2(700, 200));
+        ui.skinBetGroup = skinGroup.gameObject;
+
+        Label(skinGroup, "SkinBetLabel", "TWOJE SKINY", new Vector2(0, 75));
+        ui.skinBetText = Text(skinGroup, "SkinBetText", "", 40, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.skinBetText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(680, 60));
+
+        ui.pickSkinsBtn = Btn(skinGroup, "PickSkinsBtn", "WYBIERZ SKINY", ActiveColor, 28);
+        SetRect(ui.pickSkinsBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -65), new Vector2(625, 76));
+
+        Label(panel, "MultiplierLabel", "MNOŻNIK", new Vector2(cx, 105));
         ui.multiplierButtons = new Button[4];
         string[] multLabels = { "x1.5", "x2.0", "x5.0", "x10.0" };
         for (int i = 0; i < 4; i++)
         {
             Button b = Btn(panel, "MultBtn" + i, multLabels[i], ButtonColor, 30);
-            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 240 + i * 160, 10), new Vector2(145, 80));
+            SetRect(b.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx - 240 + i * 160, 35), new Vector2(145, 76));
             ui.multiplierButtons[i] = b;
         }
 
-        ui.upgraderInfoText = Text(panel, "UpgraderInfoText", "", 28, TextAlignmentOptions.Center, MutedText);
-        SetRect(ui.upgraderInfoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -85), new Vector2(700, 50));
+        ui.upgraderInfoText = Text(panel, "UpgraderInfoText", "", 26, TextAlignmentOptions.Center, MutedText);
+        SetRect(ui.upgraderInfoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -65), new Vector2(720, 70));
 
         ui.spinBtn = Btn(panel, "SpinBtn", "KRĘĆ", GreenColor, 36);
-        SetRect(ui.spinBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -200), new Vector2(480, 120));
+        SetRect(ui.spinBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -185), new Vector2(480, 120));
 
-        ui.upgraderResultText = Text(panel, "UpgraderResultText", "", 38, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
-        SetRect(ui.upgraderResultText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -315), new Vector2(700, 60));
+        ui.upgraderResultText = Text(panel, "UpgraderResultText", "", 34, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.upgraderResultText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(cx, -300), new Vector2(720, 60));
 
-        TextMeshProUGUI soon = Text(panel, "ComingSoonText", "Crash i Coinflip — wkrótce", 24, TextAlignmentOptions.Left, MutedText, FontStyles.Italic);
-        SetRect(soon.transform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(40, 24), new Vector2(600, 40));
+    }
+
+    // Okienko wyboru skinów do Upgradera: siatka kafelków ekwipunku (klik = zaznacz), licznik i wartość wkładu
+    private static void BuildSkinPickerPopup(Transform canvas, UIManager ui)
+    {
+        Transform popup = Child(canvas, "SkinPickerPopup");
+        Stretch(popup);
+        Img(popup, new Color(0, 0, 0, 0.7f)).raycastTarget = true;
+        popup.SetAsLastSibling();
+        ui.skinPickerPopup = popup.gameObject;
+
+        Transform card = Child(popup, "Card");
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -40), new Vector2(1560, 940));
+        Img(card, SurfaceColor, roundedSprite, true);
+
+        TextMeshProUGUI title = Text(card, "TitleText", "WYBIERZ SKINY DO ULEPSZENIA", 32, TextAlignmentOptions.Left, GoldColor, FontStyles.Bold);
+        SetRect(title.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -22), new Vector2(760, 50));
+
+        ui.skinPickerInfoText = Text(card, "InfoText", "", 26, TextAlignmentOptions.Right, TextColor, FontStyles.Bold);
+        SetRect(ui.skinPickerInfoText.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-30, -26), new Vector2(720, 44));
+
+        Transform scroll = Child(card, "Scroll");
+        SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+        RectTransform scrollRt = (RectTransform)scroll;
+        scrollRt.offsetMin = new Vector2(30, 140);
+        scrollRt.offsetMax = new Vector2(-30, -90);
+        ui.skinPickerGrid = ScrollGrid(scroll, new Vector2(236, 250), new Vector2(18, 20));
+
+        ui.skinPickerClearBtn = Btn(card, "ClearBtn", "WYCZYŚĆ", ButtonColor, 26);
+        SetRect(ui.skinPickerClearBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-200, 26), new Vector2(360, 92));
+
+        ui.skinPickerDoneBtn = Btn(card, "DoneBtn", "GOTOWE", GreenColor, 26);
+        SetRect(ui.skinPickerDoneBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(200, 26), new Vector2(360, 92));
+
+        popup.gameObject.SetActive(false);
     }
 
     private static void BuildShop(Transform panel, UIManager ui)
@@ -1035,10 +1167,11 @@ public static class SceneSetup
         return fa;
     }
 
+    // Nazwa zakładki jest teraz na górnym pasku (UIManager.tabTitleText) — usuwamy stary nagłówek z panelu
     private static void Header(Transform panel, string title)
     {
-        TextMeshProUGUI header = Text(panel, "HeaderText", title, 46, TextAlignmentOptions.Left, Color.white, FontStyles.Bold);
-        SetRect(header.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -26), new Vector2(700, 70));
+        Transform old = panel.Find("HeaderText");
+        if (old != null) Object.DestroyImmediate(old.gameObject);
     }
 
     private static void Label(Transform parent, string name, string text, Vector2 pos)
