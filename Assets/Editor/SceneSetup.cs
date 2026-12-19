@@ -155,8 +155,9 @@ public static class SceneSetup
         Transform pInventory = Panel(content, "Panel_Inventory");
         Transform pMinigames = Panel(content, "Panel_Minigames");
         Transform pShop = Panel(content, "Panel_Shop");
-        // Kolejność = UIManager.TabClicker..TabShop
-        ui.panels = new[] { pClicker.gameObject, pUpgrades.gameObject, pCases.gameObject, pInventory.gameObject, pMinigames.gameObject, pShop.gameObject };
+        Transform pSettings = Panel(content, "Panel_Settings");
+        // Kolejność = UIManager.TabClicker..TabSettings
+        ui.panels = new[] { pClicker.gameObject, pUpgrades.gameObject, pCases.gameObject, pInventory.gameObject, pMinigames.gameObject, pShop.gameObject, pSettings.gameObject };
 
         BuildClicker(pClicker, ui);
         BuildUpgrades(pUpgrades, ui);
@@ -164,6 +165,7 @@ public static class SceneSetup
         BuildInventory(pInventory, ui);
         BuildMinigames(pMinigames, ui);
         BuildShop(pShop, ui);
+        BuildSettings(pSettings, ui);
         BuildRewardPopup(canvas, ui);
         BuildBuyManyPopup(canvas, ui);
         BuildRoulette(canvas, ui);
@@ -234,13 +236,14 @@ public static class SceneSetup
         ((RectTransform)logo.transform).sizeDelta = new Vector2(240, 130);
         logo.transform.SetSiblingIndex(0);
 
-        string[] names = { "TabClickBtn", "TabUpgradesBtn", "TabCasesBtn", "TabInvButton", "TabMiniGamesBtn", "TabShopBtn" };
-        string[] labels = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP" };
+        string[] names = { "TabClickBtn", "TabUpgradesBtn", "TabCasesBtn", "TabInvButton", "TabMiniGamesBtn", "TabShopBtn", "TabSettingsBtn" };
+        string[] labels = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP", "USTAWIENIA" };
         ui.tabButtons = new Button[names.Length];
         for (int i = 0; i < names.Length; i++)
         {
-            Button b = Btn(sidebar, names[i], labels[i], TabColor, 30);
-            ((RectTransform)b.transform).sizeDelta = new Vector2(240, 96); // 6 zakładek musi się zmieścić nad panelem rangi
+            bool small = i == names.Length - 1; // Ustawienia: niższy kafelek, żeby nie najechać na panel rangi
+            Button b = Btn(sidebar, names[i], labels[i], TabColor, small ? 22 : 30);
+            ((RectTransform)b.transform).sizeDelta = new Vector2(240, small ? 72 : 96);
             Image tabImg = b.GetComponent<Image>();
             tabImg.sprite = null; // płaskie, kanciaste zakładki
             tabImg.type = Image.Type.Simple;
@@ -482,9 +485,10 @@ public static class SceneSetup
         ui.collectionsBtn = Btn(panel, "CollectionsBtn", "KOLEKCJE", ActiveColor, 24);
         SetRect(ui.collectionsBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-838, -28), new Vector2(250, 76));
 
-        // Podsumowanie pod tytułem (po prawej nie ma już miejsca)
-        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 22, TextAlignmentOptions.Left, MutedText);
-        SetRect(ui.inventorySummaryText.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(42, -90), new Vector2(560, 34));
+        // Podsumowanie na środku wolnej strefy po lewej od przycisków, na ich wysokości
+        // (przyciski kończą się 1088 px od prawej krawędzi panelu)
+        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 26, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.inventorySummaryText.transform, new Vector2(0, 1), Vector2.one, new Vector2(0.5f, 0.5f), new Vector2(-1088 / 2f, -66), new Vector2(-1088 - 40, 60));
         ui.inventorySummaryText.textWrappingMode = TextWrappingModes.NoWrap;
 
         Transform scroll = Child(panel, "InventoryScroll");
@@ -754,6 +758,16 @@ public static class SceneSetup
 
         ui.shopInfoText = Text(panel, "ShopInfoText", "", 26, TextAlignmentOptions.Center, MutedText, FontStyles.Italic);
         SetRect(ui.shopInfoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -330), new Vector2(1200, 50));
+    }
+
+    private static void BuildSettings(Transform panel, UIManager ui)
+    {
+        Transform card = Child(panel, "PricesCard");
+        SetRect(card, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -30), new Vector2(900, 200));
+        Img(card, SurfaceColor, roundedSprite, true).raycastTarget = false;
+
+        ui.settingsPricesText = Text(card, "PricesText", "", 28, TextAlignmentOptions.TopLeft, TextColor);
+        SetRect(ui.settingsPricesText.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-60, -50));
     }
 
     private static void BuildRewardPopup(Transform canvas, UIManager ui)

@@ -22,7 +22,7 @@ public class UIManager : MonoBehaviour
     public TradeUpManager tradeUp;
 
     // Indeksy zakładek (kolejność w panels / tabButtons)
-    public const int TabClicker = 0, TabUpgrades = 1, TabCases = 2, TabInventory = 3, TabMinigames = 4, TabShop = 5;
+    public const int TabClicker = 0, TabUpgrades = 1, TabCases = 2, TabInventory = 3, TabMinigames = 4, TabShop = 5, TabSettings = 6;
 
     [Header("Zakładki (kolejność: Zarabiaj, Ulepszenia, Skrzynki, Ekwipunek, Minigry, Sklep)")]
     public GameObject[] panels;
@@ -126,6 +126,9 @@ public class UIManager : MonoBehaviour
     [Header("Panel: Ekwipunek")]
     public RectTransform inventoryGrid;
     public TMP_Text inventorySummaryText;
+
+    [Header("Panel: Ustawienia")]
+    public TMP_Text settingsPricesText;
     public Button sellAllBtn;
     public RectTransform inventoryScroll; // zmniejszany w trybie kontraktu (miejsce na pasek kontraktu)
     public Button selectModeBtn;          // zaznaczanie wielu przedmiotów (SPRZEDAJ WYBRANE od 2 sztuk)
@@ -431,9 +434,26 @@ public class UIManager : MonoBehaviour
         if (index == TabUpgrades) RefreshUpgrades();
         if (index == TabCases) RefreshCase();
         if (index == TabMinigames) RefreshUpgraderInfo();
+        if (index == TabSettings) RefreshSettings();
     }
 
-    private static readonly string[] TabTitles = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP" };
+    // ---------------------------------------------------------------- panel Ustawienia
+
+    private void RefreshSettings()
+    {
+        if (settingsPricesText == null) return;
+        string date = market != null && market.PricesUpdatedUtc.HasValue
+            ? market.PricesUpdatedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm", Inv)
+            : "jeszcze nie pobrano";
+        float hours = market != null ? market.priceRefreshHours : 24f;
+        SetText(settingsPricesText,
+            $"<b>CENY PRZEDMIOTÓW</b>\n" +
+            $"<color=#AEB8C9>Źródło: rynek Steam (Community Market)</color>\n" +
+            $"Ostatnia aktualizacja: <color=#E4AE39>{date}</color>\n" +
+            $"<size=85%><color=#AEB8C9>Ceny odświeżają się automatycznie co {hours.ToString("0", Inv)} h po uruchomieniu gry</color></size>");
+    }
+
+    private static readonly string[] TabTitles = { "ZARABIAJ", "ULEPSZENIA", "SKRZYNKI", "EKWIPUNEK", "MINIGRY", "SKLEP", "USTAWIENIA" };
     private static readonly string[] MinigameNames = { "UPGRADER", "COINFLIP", "CRASH", "JACKPOT" };
 
     // Minigry: Upgrader działa, pozostałe na razie pokazują planszę „wkrótce”
@@ -1247,10 +1267,8 @@ public class UIManager : MonoBehaviour
         if (inventory == null) return;
 
         int count = inventory.playerInventory.Count;
-        string priceDate = market != null && market.PricesUpdatedUtc.HasValue
-            ? $"\nCeny Steam: {market.PricesUpdatedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy", Inv)}"
-            : "";
-        SetText(inventorySummaryText, $"{count} szt.   |   Wartość: {Money(inventory.GetTotalValue())}{priceDate}");
+        SetText(inventorySummaryText, $"{count} szt.   |   Wartość: <color=#8FD166>{Money(inventory.GetTotalValue())}</color>");
+        RefreshSettings();
         RefreshSellButton();
 
         // Z kontraktu wypadają przedmioty, których już nie ma (sprzedane / zużyte)
