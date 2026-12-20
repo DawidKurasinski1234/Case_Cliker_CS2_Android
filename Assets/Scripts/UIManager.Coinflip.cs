@@ -106,7 +106,7 @@ public partial class UIManager
         const float duration = 2.2f;
         int halfTurns = 10 + (result.resultCT == coinShowsCT ? 0 : 1); // parzysta liczba półobrotów = ta sama strona
         bool startCT = coinShowsCT;
-        for (float t = 0f; t < duration; t += Time.deltaTime)
+        for (float t = 0f; t < duration; t += AnimDelta)
         {
             float k = 1f - Mathf.Pow(1f - t / duration, 3f); // ease-out cubic
             float angle = k * halfTurns * Mathf.PI;

@@ -208,6 +208,7 @@ public static class SceneSetup
         BuildBuyManyPopup(canvas, ui);
         BuildRoulette(canvas, ui);
         BuildMultiRewardPopup(canvas, ui);
+        BuildBattleLootPopup(canvas, ui);
         BuildSkinPickerPopup(canvas, ui);
         BuildBattlePickerPopup(canvas, ui);
         BuildToast(canvas, ui);
@@ -560,20 +561,26 @@ public static class SceneSetup
         SetRect(ui.sellAllBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-40, -28), new Vector2(300, 76));
         ui.sellAllBtn.GetComponentInChildren<TextMeshProUGUI>().fontSize = 24;
 
-        // Rząd przycisków od prawej: SPRZEDAJ WSZYSTKO/WYBRANE | WYBIERZ | KONTRAKT | KOLEKCJE
+        // Rząd przycisków od prawej: SPRZEDAJ WSZYSTKO/WYBRANE | WYBIERZ | KONTRAKT | KOLEKCJE | SORTOWANIE
         ui.selectModeBtn = Btn(panel, "SelectModeBtn", "WYBIERZ", ButtonColor, 24);
-        SetRect(ui.selectModeBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-356, -28), new Vector2(200, 76));
+        SetRect(ui.selectModeBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-356, -28), new Vector2(190, 76));
 
         ui.contractBtn = Btn(panel, "ContractBtn", "KONTRAKT", ActiveColor, 24);
-        SetRect(ui.contractBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-572, -28), new Vector2(250, 76));
+        SetRect(ui.contractBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-562, -28), new Vector2(200, 76));
 
         ui.collectionsBtn = Btn(panel, "CollectionsBtn", "KOLEKCJE", ActiveColor, 24);
-        SetRect(ui.collectionsBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-838, -28), new Vector2(250, 76));
+        SetRect(ui.collectionsBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-778, -28), new Vector2(200, 76));
+
+        ui.inventorySortBtn = Btn(panel, "InventorySortBtn", "SORTUJ", ButtonColor, 20);
+        SetRect(ui.inventorySortBtn.transform, Vector2.one, Vector2.one, Vector2.one, new Vector2(-994, -28), new Vector2(200, 76));
 
         // Podsumowanie na środku wolnej strefy po lewej od przycisków, na ich wysokości
-        // (przyciski kończą się 1088 px od prawej krawędzi panelu)
-        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 26, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
-        SetRect(ui.inventorySummaryText.transform, new Vector2(0, 1), Vector2.one, new Vector2(0.5f, 0.5f), new Vector2(-1088 / 2f, -66), new Vector2(-1088 - 40, 60));
+        // (przyciski kończą się 1194 px od prawej krawędzi panelu)
+        ui.inventorySummaryText = Text(panel, "InventorySummaryText", "", 24, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.inventorySummaryText.transform, new Vector2(0, 1), Vector2.one, new Vector2(0.5f, 0.5f), new Vector2(-1194 / 2f, -66), new Vector2(-1194 - 30, 60));
+        ui.inventorySummaryText.enableAutoSizing = true;
+        ui.inventorySummaryText.fontSizeMin = 16;
+        ui.inventorySummaryText.fontSizeMax = 24;
         ui.inventorySummaryText.textWrappingMode = TextWrappingModes.NoWrap;
 
         Transform scroll = Child(panel, "InventoryScroll");
@@ -1310,6 +1317,9 @@ public static class SceneSetup
         ui.multiRewardTitleText = Text(card, "TitleText", "", 34, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
         SetRect(ui.multiRewardTitleText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -22), new Vector2(1400, 54));
 
+        // Do 5 kart w jednym rzędzie (łup z bitwy ma własne okienko z przewijaną siatką)
+        Transform scrollVersion = card.Find("ItemsScroll");
+        if (scrollVersion != null) Object.DestroyImmediate(scrollVersion.gameObject);
         Transform row = Child(card, "Items");
         SetRect(row, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 40), new Vector2(1400, 480));
         HorizontalLayoutGroup hl = Comp<HorizontalLayoutGroup>(row.gameObject);
@@ -1333,12 +1343,69 @@ public static class SceneSetup
         popup.gameObject.SetActive(false);
     }
 
+    private static void BuildBattleLootPopup(Transform canvas, UIManager ui)
+    {
+        Transform popup = Child(canvas, "BattleLootPopup");
+        Stretch(popup);
+        Img(popup, new Color(0, 0, 0, 0.7f)).raycastTarget = true;
+        popup.SetAsLastSibling();
+        ui.battleLootPopup = popup.gameObject;
+
+        Transform card = Child(popup, "Card");
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, -20), new Vector2(1500, 900));
+        Img(card, SurfaceColor, roundedSprite, true);
+
+        ui.battleLootTitleText = Text(card, "TitleText", "", 34, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
+        SetRect(ui.battleLootTitleText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -22), new Vector2(1400, 54));
+
+        // Karty w siatce po 5 w rzędzie, przewijane pionowo (łup z bitwy to do 20 przedmiotów)
+        Transform scroll = Child(card, "ItemsScroll");
+        SetRect(scroll, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+        RectTransform scrollRt = (RectTransform)scroll;
+        scrollRt.offsetMin = new Vector2(30, 190);
+        scrollRt.offsetMax = new Vector2(-30, -90);
+        RectTransform grid = ScrollGrid(scroll, new Vector2(260, 360), new Vector2(20, 20));
+        GridLayoutGroup gl = grid.GetComponent<GridLayoutGroup>();
+        gl.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        gl.constraintCount = 5;
+        gl.childAlignment = TextAnchor.UpperCenter;
+        ui.battleLootGrid = grid;
+
+        ui.battleLootTotalText = Text(card, "TotalText", "", 26, TextAlignmentOptions.Center, TextColor, FontStyles.Bold);
+        SetRect(ui.battleLootTotalText.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 140), new Vector2(1400, 40));
+
+        ui.battleLootSellAllBtn = Btn(card, "SellAllBtn", "SPRZEDAJ WSZYSTKIE", DangerColor, 26);
+        SetRect(ui.battleLootSellAllBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-200, 30), new Vector2(380, 96));
+
+        ui.battleLootKeepBtn = Btn(card, "KeepBtn", "ZACHOWAJ", GreenColor, 26);
+        SetRect(ui.battleLootKeepBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(200, 30), new Vector2(380, 96));
+
+        popup.gameObject.SetActive(false);
+    }
+
     private static void BuildToast(Transform canvas, UIManager ui)
     {
-        ui.toastText = Text(canvas, "ToastText", "", 34, TextAlignmentOptions.Center, Color.white, FontStyles.Bold);
-        SetRect(ui.toastText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(140, -130), new Vector2(1000, 60));
-        ui.toastText.transform.SetAsLastSibling();
-        ui.toastText.gameObject.SetActive(false);
+        // Powiadomienia w prawym górnym rogu, na wysokości górnego paska (obok przełączników) — nie zasłaniają
+        // napisów w panelach. Dziecko Canvasu (nie paska), żeby było widać je także nad okienkami.
+        Transform oldToast = canvas.Find("ToastText");
+        if (oldToast != null) Object.DestroyImmediate(oldToast.gameObject);
+
+        Transform box = Child(canvas, "ToastBox");
+        SetRect(box, Vector2.one, Vector2.one, new Vector2(1, 0.5f), new Vector2(-12, -55), new Vector2(338, 96)); // przełącznik kategorii kończy się 360 px od prawej
+        Img(box, new Color(0.07f, 0.08f, 0.10f, 0.94f), roundedSprite, true).raycastTarget = false;
+        ui.toastGroup = Comp<CanvasGroup>(box.gameObject);
+        ui.toastGroup.blocksRaycasts = false;
+        ui.toastGroup.interactable = false;
+
+        ui.toastText = Text(box, "ToastText", "", 24, TextAlignmentOptions.Center, Color.white, FontStyles.Bold);
+        SetRect(ui.toastText.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-24, -12));
+        ui.toastText.enableAutoSizing = true;
+        ui.toastText.fontSizeMin = 14;
+        ui.toastText.fontSizeMax = 24;
+        ui.toastText.textWrappingMode = TextWrappingModes.Normal;
+        ui.toastText.raycastTarget = false;
+        box.SetAsLastSibling();
+        box.gameObject.SetActive(false);
     }
 
     // =====================================================================================

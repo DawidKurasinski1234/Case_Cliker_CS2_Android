@@ -231,7 +231,7 @@ public partial class UIManager
             RouletteLane lane = CreateJackpotLane(result, height, tileWidth);
             float startX = -(tileWidth * 0.5f);
             float duration = rouletteDuration;
-            for (float t = 0f; t < duration; t += Time.deltaTime)
+            for (float t = 0f; t < duration; t += AnimDelta)
             {
                 float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / duration), 4f);
                 lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);

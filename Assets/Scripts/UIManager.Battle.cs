@@ -35,7 +35,8 @@ public partial class UIManager
     private readonly List<WeaponCase> battleRounds = new List<WeaponCase>();
     private bool battleRunning;
     private bool skipBattle;
-    private readonly List<(WeaponCase c, TMP_Text count)> battlePickerTiles = new List<(WeaponCase, TMP_Text)>();
+    private readonly List<(WeaponCase c, TMP_Text count, GameObject minus)> battlePickerTiles = new List<(WeaponCase, TMP_Text, GameObject)>();
+    private readonly List<WeaponCase> lastBattleRounds = new List<WeaponCase>(); // skład ostatniej bitwy (ZAGRAJ PONOWNIE)
 
     private void InitBattle()
     {
@@ -57,7 +58,8 @@ public partial class UIManager
         double cost = battle.GetTotalCost(battleRounds);
         SetText(battleRoundsLabel, battleRounds.Count == 0
             ? "SKRZYNKI W BITWIE  <color=#AEB8C9>— dodaj od 1 do " + battle.maxRounds + " (każda to jedna runda)</color>"
-            : $"SKRZYNKI W BITWIE  {battleRounds.Count}/{battle.maxRounds}   <color=#AEB8C9>koszt z kluczami:</color> <color=#8FD166>{Money(cost)}</color>");
+            : $"SKRZYNKI W BITWIE  {battleRounds.Count}/{battle.maxRounds}   <color=#AEB8C9>koszt z kluczami:</color> <color=#8FD166>{Money(cost)}</color>" +
+              "   <color=#AEB8C9><size=80%>(kliknij skrzynkę, żeby ją usunąć)</size></color>");
 
         if (battleStartBtn != null)
         {
@@ -71,7 +73,9 @@ public partial class UIManager
             {
                 battleStartBtn.targetGraphic.color = new Color(0.33f, 0.55f, 0.24f);
                 battleStartBtn.interactable = battleRounds.Count > 0 && economy.credits >= cost;
-                SetButtonLabel(battleStartBtn, battleRounds.Count > 0 ? $"WALCZ\n<size=75%>{Money(cost)}</size>" : "WALCZ");
+                bool rematch = battleRounds.Count > 0 && lastBattleRounds.SequenceEqual(battleRounds);
+                SetButtonLabel(battleStartBtn, battleRounds.Count == 0 ? "WALCZ"
+                    : $"{(rematch ? "ZAGRAJ PONOWNIE" : "WALCZ")}\n<size=75%>{Money(cost)}</size>");
             }
         }
         if (battleAddBtn != null) battleAddBtn.interactable = !battleRunning && battleRounds.Count < battle.maxRounds;
@@ -94,6 +98,7 @@ public partial class UIManager
             int index = i;
             WeaponCase c = battleRounds[i];
             Image bg = CreateCaseIconTile(c, battleRoundsRow, 90f);
+            CreateRemoveBadge(bg.transform, 30f, false);
             Button b = bg.gameObject.AddComponent<Button>();
             b.targetGraphic = bg;
             b.onClick.AddListener(() =>
@@ -152,7 +157,11 @@ public partial class UIManager
             .OrderBy(c => Array.IndexOf(order, c.Category))
             .ThenBy(c => battle.GetRoundCost(c));
 
-        foreach (WeaponCase c in available) battlePickerTiles.Add((c, CreateBattlePickerTile(c)));
+        foreach (WeaponCase c in available)
+        {
+            (TMP_Text count, GameObject minus) = CreateBattlePickerTile(c);
+            battlePickerTiles.Add((c, count, minus));
+        }
 
         if (battlePickerTiles.Count == 0)
         {
@@ -164,7 +173,7 @@ public partial class UIManager
         battlePickerPopup.transform.SetAsLastSibling();
     }
 
-    private TMP_Text CreateBattlePickerTile(WeaponCase c)
+    private (TMP_Text, GameObject) CreateBattlePickerTile(WeaponCase c)
     {
         GameObject go = NewUIObject("BattleCase", battlePickerGrid);
         Image hit = go.AddComponent<Image>();
@@ -207,15 +216,50 @@ public partial class UIManager
         Stretch(name.rectTransform, Vector2.zero, new Vector2(1f, 0.29f), new Vector2(2f, 0f), new Vector2(-2f, 0f));
         name.text = $"<b>{c.name}</b>\n<color=#8FD166>{Money(battle.GetRoundCost(c))}</color>" + (c.NeedsKey ? " <color=#AEB8C9><size=85%>z kluczem</size></color>" : "");
         name.overflowMode = TextOverflowModes.Ellipsis;
-        return count;
+
+        // "-" w lewym górnym rogu: zabiera jedną sztukę tej skrzynki (widoczny, gdy jest wybrana)
+        Button minus = CreateRemoveBadge(tile.transform, 54f, true);
+        minus.onClick.AddListener(() =>
+        {
+            int last = battleRounds.LastIndexOf(c);
+            if (last < 0) return;
+            battleRounds.RemoveAt(last);
+            RefreshBattlePicker();
+        });
+        return (count, minus.gameObject);
+    }
+
+    // Czerwone kółko w lewym górnym rogu: "-" (przycisk w okienku wyboru) albo "×" (znacznik w rzędzie rund)
+    private Button CreateRemoveBadge(Transform parent, float size, bool interactive)
+    {
+        GameObject go = NewUIObject("Remove", parent);
+        RectTransform rt = (RectTransform)go.transform;
+        rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
+        rt.anchoredPosition = new Vector2(4f, -4f);
+        rt.sizeDelta = new Vector2(size, size);
+        Image img = go.AddComponent<Image>();
+        img.sprite = circleSprite;
+        img.color = new Color(0.80f, 0.22f, 0.22f, 0.95f);
+        img.raycastTarget = interactive;
+        TMP_Text label = CreateText("Label", go.transform, size * 0.7f, TextAlignmentOptions.Center);
+        Stretch(label.rectTransform, Vector2.zero, Vector2.one);
+        label.text = interactive ? "-" : "×";
+        label.fontStyle = FontStyles.Bold;
+        label.color = Color.white;
+        label.raycastTarget = false;
+        if (!interactive) return null;
+        Button b = go.AddComponent<Button>();
+        b.targetGraphic = img;
+        return b;
     }
 
     private void RefreshBattlePicker()
     {
-        foreach ((WeaponCase c, TMP_Text count) in battlePickerTiles)
+        foreach ((WeaponCase c, TMP_Text count, GameObject minus) in battlePickerTiles)
         {
             int n = battleRounds.Count(r => r == c);
             if (count != null) count.text = n > 0 ? "×" + n : "";
+            if (minus != null) minus.SetActive(n > 0);
         }
         double cost = battle.GetTotalCost(battleRounds);
         SetText(battlePickerInfoText,
@@ -244,6 +288,11 @@ public partial class UIManager
         if (MinigameBusy) return;
 
         BattleResult result = battle.StartBattle(new List<WeaponCase>(battleRounds), out string error);
+        if (result != null)
+        {
+            lastBattleRounds.Clear();
+            lastBattleRounds.AddRange(battleRounds);
+        }
         if (result == null)
         {
             ShowToast(error, ErrorRed);
@@ -301,7 +350,7 @@ public partial class UIManager
                 RouletteLane a = CreateRouletteLane(round.container, round.playerItem, 0f, height, tileWidth, duration, battlePlayerLane);
                 RouletteLane b = CreateRouletteLane(round.container, round.botItem, 0f, height, tileWidth, duration + 0.25f, battleBotLane);
                 float startX = -(tileWidth * 0.5f);
-                for (float t = 0f; t < b.duration && !skipBattle; t += Time.deltaTime)
+                for (float t = 0f; t < b.duration && !skipBattle; t += AnimDelta)
                 {
                     foreach (RouletteLane lane in new[] { a, b })
                     {
@@ -342,6 +391,13 @@ public partial class UIManager
         battleRunning = false;
         RefreshBattle();
         RefreshHud();
+
+        // Wygrana: lista całego łupu (od najdroższego) — sprzedaj część albo wszystko i graj dalej
+        if (result.won && result.loot.Count > 0)
+        {
+            List<DroppedItem> loot = result.loot.OrderByDescending(i => i.finalPrice).ToList();
+            ShowMultiReward($"WYGRANA BITWA — ŁUP: {loot.Count} PRZEDMIOTÓW", loot, "Wartość łupu", true);
+        }
     }
 
     // Mały kafelek przedmiotu w kolorze rzadkości (łup z rundy)

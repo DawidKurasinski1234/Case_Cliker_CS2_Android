@@ -45,6 +45,7 @@ public partial class UIManager : MonoBehaviour
     public GameObject minigameSoonView;
     public TMP_Text minigameSoonText;
     public TMP_Text toastText;
+    public CanvasGroup toastGroup;      // ramka powiadomienia (prawy górny róg, na wysokości paska)
     public TMP_Text downloadStatusText; // postęp jednorazowego pobierania grafik
 
     [Header("Ranga (pasek boczny)")]
@@ -97,6 +98,13 @@ public partial class UIManager : MonoBehaviour
     public TMP_Text multiRewardTotalText;
     public Button multiSellAllBtn;
     public Button multiKeepBtn;
+    [Header("Łup z bitwy (pionowo przewijana siatka kart)")]
+    public GameObject battleLootPopup;
+    public TMP_Text battleLootTitleText;
+    public RectTransform battleLootGrid;
+    public TMP_Text battleLootTotalText;
+    public Button battleLootSellAllBtn;
+    public Button battleLootKeepBtn;
 
     [Header("Ruletka otwierania skrzynki (jak w CS2)")]
     public GameObject roulettePopup;
@@ -148,6 +156,7 @@ public partial class UIManager : MonoBehaviour
     public TMP_Text settingsPricesText;
     public Button sellAllBtn;
     public RectTransform inventoryScroll; // zmniejszany w trybie kontraktu (miejsce na pasek kontraktu)
+    public Button inventorySortBtn;       // od najdroższych / od najnowszych (zapamiętywane w PlayerPrefs)
     public Button selectModeBtn;          // zaznaczanie wielu przedmiotów (SPRZEDAJ WYBRANE od 2 sztuk)
 
     [Header("Kontrakty (w panelu Ekwipunek)")]
@@ -302,10 +311,19 @@ public partial class UIManager : MonoBehaviour
             Hook(buyManyQtyButtons[i], () => OnBuyManyQty(op));
         }
         Hook(selectModeBtn, ToggleSelectMode);
+        sortByValue = PlayerPrefs.GetInt(SortPrefKey, 1) == 1;
+        Hook(inventorySortBtn, () =>
+        {
+            sortByValue = !sortByValue;
+            PlayerPrefs.SetInt(SortPrefKey, sortByValue ? 1 : 0);
+            RefreshInventory();
+        });
         Hook(rouletteSkipBtn, () => skipRoulette = true);
         Hook(openManyBtn, OnOpenMany);
         Hook(multiSellAllBtn, OnMultiSellAll);
         Hook(multiKeepBtn, CloseMultiReward);
+        Hook(battleLootSellAllBtn, OnMultiSellAll);
+        Hook(battleLootKeepBtn, CloseMultiReward);
 
         Hook(rewardSellBtn, OnRewardSell);
         Hook(rewardKeepBtn, HideReward);
@@ -361,7 +379,7 @@ public partial class UIManager : MonoBehaviour
     {
         if (inventory != null)
         {
-            inventory.OnInventoryChanged += RefreshInventory;
+            inventory.OnInventoryChanged += MarkInventoryDirty;
             inventory.OnCasesChanged += HandleCasesChanged;
             inventory.OnCollectionsChanged += HandleCollectionsChanged;
         }
@@ -378,12 +396,14 @@ public partial class UIManager : MonoBehaviour
         }
 
         if (rewardPopup != null) rewardPopup.SetActive(false);
-        if (toastText != null) toastText.gameObject.SetActive(false);
+        if (toastGroup != null) toastGroup.gameObject.SetActive(false);
+        else if (toastText != null) toastText.gameObject.SetActive(false);
         if (contractBar != null) contractBar.SetActive(false);
         if (collectionsView != null) collectionsView.SetActive(false);
         if (buyManyPopup != null) buyManyPopup.SetActive(false);
         if (roulettePopup != null) roulettePopup.SetActive(false);
         if (multiRewardPopup != null) multiRewardPopup.SetActive(false);
+        if (battleLootPopup != null) battleLootPopup.SetActive(false);
         if (skinPickerPopup != null) skinPickerPopup.SetActive(false);
         if (shopInfoText != null)
             shopInfoText.text = "Reklamy z nagrodą (AdMob) i pakiety (Unity IAP) zostaną podpięte w kolejnym etapie.";
@@ -423,6 +443,10 @@ public partial class UIManager : MonoBehaviour
 
     void Update()
     {
+        // Siatka ekwipunku przebudowywana najwyżej raz na klatkę i tylko gdy panel jest widoczny
+        if (inventoryDirty && panels != null && TabInventory < panels.Length && panels[TabInventory] != null && panels[TabInventory].activeInHierarchy)
+            RefreshInventory();
+
         UpdateCrashFrame(); // wykres Crasha — co klatkę, tylko gdy runda trwa i widok jest otwarty
 
         // Odświeżanie tekstów 10x na sekundę zamiast co klatkę — mniej śmieci dla GC na telefonie
@@ -478,6 +502,7 @@ public partial class UIManager : MonoBehaviour
         if (index == TabUpgrades) RefreshUpgrades();
         if (index == TabCases) RefreshCase();
         if (index == TabMinigames) RefreshCurrentMinigame();
+        if (index == TabInventory && inventoryDirty) RefreshInventory(); // zaległa przebudowa siatki, bez mignięcia starej
         if (index == TabSettings) RefreshSettings();
         if (index == TabAchievements) RefreshAchievements();
     }
@@ -494,7 +519,7 @@ public partial class UIManager : MonoBehaviour
     {
         if (achievementToasts.Count == 0 || isRolling || MinigameBusy || Time.unscaledTime < nextAchievementToastTime) return;
         AchievementDef a = achievementToasts.Dequeue();
-        ShowToast($"OSIĄGNIĘCIE: {a.title}!   Odbierz nagrodę w zakładce Osiągnięcia", GoldColor, 3f);
+        ShowToast($"OSIĄGNIĘCIE: {a.title}!\n<size=80%><color=#D8DDE5>Odbierz nagrodę w Osiągnięciach</color></size>", GoldColor, 3f);
         nextAchievementToastTime = Time.unscaledTime + 3.2f;
     }
 
@@ -837,7 +862,7 @@ public partial class UIManager : MonoBehaviour
         bool capped = inventory.pendingAwaySeconds > inventory.pendingOfflineSeconds + 1;
         inventory.pendingOfflineEarnings = 0;
         ShowToast($"Boty zarobiły +{Money(earned)} przez {DurationLabel(inventory.pendingOfflineSeconds)}" +
-                  (capped ? $"\n<size=75%>Nie było Cię {DurationLabel(inventory.pendingAwaySeconds)} — ulepsz Dochód offline, żeby liczyło się dłużej</size>" : ""),
+                  (capped ? $"\n<size=75%><color=#D8DDE5>Nie było Cię {DurationLabel(inventory.pendingAwaySeconds)} — ulepsz Dochód offline</color></size>" : ""),
             MoneyGreen, 4.5f);
     }
 
@@ -1281,7 +1306,7 @@ public partial class UIManager : MonoBehaviour
 
         float longest = lanes[lanes.Count - 1].duration;
         float startX = -(tileWidth * 0.5f);
-        for (float t = 0f; t < longest && !skipRoulette; t += Time.unscaledDeltaTime)
+        for (float t = 0f; t < longest && !skipRoulette; t += AnimDelta)
         {
             foreach (RouletteLane lane in lanes)
             {
@@ -1303,7 +1328,7 @@ public partial class UIManager : MonoBehaviour
 
         roulettePopup.SetActive(false);
         isRolling = false;
-        if (multi) ShowMultiReward(c, rewards);
+        if (multi) ShowMultiReward($"OTWARTO {rewards.Count} × {c.name}", rewards);
         else ShowReward(rewards[0], false);
     }
 
@@ -1421,22 +1446,38 @@ public partial class UIManager : MonoBehaviour
     private readonly List<DroppedItem> multiRewards = new List<DroppedItem>();
     private readonly Dictionary<DroppedItem, Button> multiSellButtons = new Dictionary<DroppedItem, Button>();
 
-    private void ShowMultiReward(WeaponCase c, List<DroppedItem> rewards)
+    // Podsumowanie wielu przedmiotów (otwieranie wielu skrzynek, łup z bitwy): sprzedaż pojedynczo lub wszystkich
+    private bool lootMode;
+    private GameObject MPopup => lootMode ? battleLootPopup : multiRewardPopup;
+    private RectTransform MRow => lootMode ? battleLootGrid : multiRewardRow;
+    private TMP_Text MTitle => lootMode ? battleLootTitleText : multiRewardTitleText;
+    private TMP_Text MTotal => lootMode ? battleLootTotalText : multiRewardTotalText;
+    private Button MSellAll => lootMode ? battleLootSellAllBtn : multiSellAllBtn;
+
+    // lootList: łup z bitwy w osobnym okienku z pionowo przewijaną siatką; otwieranie skrzynek — karty w jednym rzędzie
+    private void ShowMultiReward(string title, List<DroppedItem> rewards, string totalLabel = "Łączna wartość dropów", bool lootList = false)
     {
+        lootMode = lootList && battleLootPopup != null;
+        multiTotalLabel = totalLabel;
         multiRewards.Clear();
         multiRewards.AddRange(rewards);
         multiSellButtons.Clear();
 
-        for (int i = multiRewardRow.childCount - 1; i >= 0; i--) Destroy(multiRewardRow.GetChild(i).gameObject);
+        for (int i = MRow.childCount - 1; i >= 0; i--) Destroy(MRow.GetChild(i).gameObject);
         foreach (DroppedItem item in rewards) CreateMultiRewardCard(item);
 
-        SetText(multiRewardTitleText, $"OTWARTO {rewards.Count} × {c.name}");
+        SetText(MTitle, title);
         RefreshMultiReward();
-        multiRewardPopup.SetActive(true);
-        multiRewardPopup.transform.SetAsLastSibling();
+        ScrollRect sr = MRow.GetComponentInParent<ScrollRect>();
+        if (sr != null) sr.verticalNormalizedPosition = 1f; // od góry (najdroższe karty)
+        if (lootMode && multiRewardPopup != null) multiRewardPopup.SetActive(false);
+        if (!lootMode && battleLootPopup != null) battleLootPopup.SetActive(false);
+        MPopup.SetActive(true);
+        MPopup.transform.SetAsLastSibling();
     }
 
     private bool IsUnsold(DroppedItem item) => inventory.playerInventory.Contains(item);
+    private string multiTotalLabel = "Łączna wartość dropów";
 
     private void RefreshMultiReward()
     {
@@ -1444,11 +1485,17 @@ public partial class UIManager : MonoBehaviour
         double value = unsold.Sum(i => (double)i.finalPrice);
         double all = multiRewards.Sum(i => (double)i.finalPrice);
 
-        SetText(multiRewardTotalText, $"Łączna wartość dropów: <color=#8FD166>{Money(all)}</color>");
-        if (multiSellAllBtn != null) multiSellAllBtn.interactable = unsold.Count > 0;
-        SetButtonLabel(multiSellAllBtn, unsold.Count > 0
+        SetText(MTotal, $"{multiTotalLabel}: <color=#8FD166>{Money(all)}</color>" +
+            (unsold.Count < multiRewards.Count ? $"   <color=#AEB8C9>(zostało {unsold.Count} za {Money(value)})</color>" : ""));
+        if (MSellAll != null) MSellAll.interactable = unsold.Count > 0;
+        SetButtonLabel(MSellAll, unsold.Count > 0
             ? $"SPRZEDAJ WSZYSTKIE ({unsold.Count})\n<size=80%>{Money(value)}</size>"
             : "WSZYSTKO SPRZEDANE");
+
+        // Sprzedane karty zjeżdżają na koniec listy (kolejność pozostałych bez zmian)
+        int sibling = 0;
+        foreach (DroppedItem item in multiRewards.Where(IsUnsold).Concat(multiRewards.Where(i => !IsUnsold(i))))
+            if (multiSellButtons.TryGetValue(item, out Button b) && b != null) b.transform.parent.SetSiblingIndex(sibling++);
 
         foreach (KeyValuePair<DroppedItem, Button> pair in multiSellButtons)
         {
@@ -1474,6 +1521,7 @@ public partial class UIManager : MonoBehaviour
         multiRewards.Clear();
         multiSellButtons.Clear();
         if (multiRewardPopup != null) multiRewardPopup.SetActive(false);
+        if (battleLootPopup != null) battleLootPopup.SetActive(false);
     }
 
     // Karta dropu w podsumowaniu: kafelek w kolorze rzadkości z ikoną, nazwa, stan, cena, przycisk sprzedaży
@@ -1481,7 +1529,7 @@ public partial class UIManager : MonoBehaviour
     {
         Color rarity = GetRarityColor(item.baseSkin.rarity);
 
-        GameObject card = NewUIObject("RewardCard", multiRewardRow);
+        GameObject card = NewUIObject("RewardCard", MRow);
         card.AddComponent<LayoutElement>().preferredWidth = 260f;
         card.AddComponent<CanvasGroup>();
 
@@ -1584,9 +1632,27 @@ public partial class UIManager : MonoBehaviour
 
     // ---------------------------------------------------------------- panel Ekwipunek
 
+    // Zmiana ekwipunku (drop, sprzedaż, bitwa...). Pełna przebudowa siatki (setki kart z ikonami) jest droga,
+    // więc tylko oznaczamy ją do zrobienia — Update przebuduje ją raz, gdy panel będzie widoczny.
+    // Wcześniej każda zmiana przebudowywała siatkę od razu: otwarcie 5 skrzynek = 5 przebudów w jednej klatce,
+    // przez co ruletka gubiła początek animacji.
+    private bool inventoryDirty;
+
+    private void MarkInventoryDirty()
+    {
+        inventoryDirty = true;
+        contract.RemoveAll(i => !inventory.playerInventory.Contains(i));
+        selection.RemoveAll(i => !inventory.playerInventory.Contains(i));
+        if (!isSpinning && upgradeBet.RemoveAll(i => !inventory.playerInventory.Contains(i)) > 0) RecomputeTargets();
+    }
+
+    // Krok czasu animacji z limitem: jedna długa klatka (np. budowa pasków) nie przeskakuje części animacji
+    private static float AnimDelta => Mathf.Min(Time.unscaledDeltaTime, 1f / 30f);
+
     private void RefreshInventory()
     {
         if (inventory == null) return;
+        inventoryDirty = false;
 
         int count = inventory.playerInventory.Count;
         SetText(inventorySummaryText, $"{count} szt.   |   Wartość: <color=#8FD166>{Money(inventory.GetTotalValue())}</color>");
@@ -1605,12 +1671,25 @@ public partial class UIManager : MonoBehaviour
         }
         inventoryCards.Clear();
 
-        // Najnowsze dropy na początku
-        for (int i = count - 1; i >= 0; i--)
-        {
-            inventoryCards.Add(CreateSkinCard(inventory.playerInventory[i], inventoryGrid, OnInventoryCardClicked));
-        }
+        SetButtonLabel(inventorySortBtn, sortByValue ? "SORTUJ\n<size=80%>OD NAJDROŻSZYCH</size>" : "SORTUJ\n<size=80%>OD NAJNOWSZYCH</size>");
+        foreach (DroppedItem item in SortedInventory())
+            inventoryCards.Add(CreateSkinCard(item, inventoryGrid, OnInventoryCardClicked));
         RefreshContract();
+    }
+
+    // Sortowanie ekwipunku (siatka, kontrakt, zaznaczanie): od najdroższych albo od najnowszych dropów
+    private const string SortPrefKey = "inventory_sort_value";
+    private bool sortByValue = true;
+
+    private IEnumerable<DroppedItem> SortedInventory()
+    {
+        List<DroppedItem> items = inventory.playerInventory;
+        if (!sortByValue) return Enumerable.Range(0, items.Count).Select(i => items[items.Count - 1 - i]);
+        // Przy równej cenie nowsze pierwsze (stabilnie po indeksie)
+        return Enumerable.Range(0, items.Count)
+            .OrderByDescending(i => items[i].finalPrice)
+            .ThenByDescending(i => i)
+            .Select(i => items[i]);
     }
 
     private void OnInventoryCardClicked(DroppedItem item)
@@ -2212,6 +2291,7 @@ public partial class UIManager : MonoBehaviour
         for (int i = contractSlots.childCount - 1; i >= 0; i--) Destroy(contractSlots.GetChild(i).gameObject);
 
         int required = contract.Count > 0 ? TradeUpManager.RequiredCount(contract[0].baseSkin.rarity) : 10;
+        contract.Sort((a, b) => b.finalPrice.CompareTo(a.finalPrice)); // sloty kontraktu od najdroższego
         for (int i = 0; i < required; i++)
         {
             GameObject slot = NewUIObject("Slot", contractSlots);
@@ -2491,7 +2571,7 @@ public partial class UIManager : MonoBehaviour
         float endAngle = -(360f * 5f + roll * 360f);
         const float duration = 2.8f;
 
-        for (float t = 0f; t < duration; t += Time.deltaTime)
+        for (float t = 0f; t < duration; t += AnimDelta)
         {
             float k = 1f - Mathf.Pow(1f - t / duration, 3f); // ease-out cubic
             if (wheelPointer != null) wheelPointer.localEulerAngles = new Vector3(0f, 0f, Mathf.Lerp(startAngle, endAngle, k));
@@ -2745,16 +2825,20 @@ public partial class UIManager : MonoBehaviour
 
     private IEnumerator ToastRoutine(string message, Color color, float duration)
     {
-        toastText.gameObject.SetActive(true);
-        toastText.transform.SetAsLastSibling();
+        // Ramka nad wszystkim (także nad okienkami); bez ramki — sam tekst jak dawniej
+        GameObject root = toastGroup != null ? toastGroup.gameObject : toastText.gameObject;
+        root.SetActive(true);
+        root.transform.SetAsLastSibling();
         toastText.text = message;
+        toastText.color = color;
         for (float t = 0f; t < duration; t += Time.unscaledDeltaTime)
         {
             float alpha = t < duration - 0.5f ? 1f : 1f - (t - (duration - 0.5f)) / 0.5f;
-            toastText.color = new Color(color.r, color.g, color.b, alpha);
+            if (toastGroup != null) toastGroup.alpha = alpha;
+            else toastText.color = new Color(color.r, color.g, color.b, alpha);
             yield return null;
         }
-        toastText.gameObject.SetActive(false);
+        root.SetActive(false);
     }
 
     private IEnumerator Punch(Transform target)
