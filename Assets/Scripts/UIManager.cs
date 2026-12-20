@@ -72,6 +72,10 @@ public partial class UIManager : MonoBehaviour
     public TMP_Text clickUpgradeRankText; // limit poziomu na randze / "ranga za niska"
     public TMP_Text botUpgradeRankText;
     public TMP_Text luckUpgradeRankText;
+    public Button offlineUpgradeBtn;
+    public TMP_Text offlineUpgradeLevelText;
+    public TMP_Text offlineUpgradeInfoText;
+    public TMP_Text offlineUpgradeRankText;
 
     [Header("Panel: Skrzynki (siatka po lewej, szczegóły po prawej)")]
     public RectTransform caseGrid;
@@ -279,6 +283,11 @@ public partial class UIManager : MonoBehaviour
         {
             if (economy.BuyLuckUpgrade()) return;
             ShowToast(economy.IsLuckCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
+        });
+        Hook(offlineUpgradeBtn, () =>
+        {
+            if (economy.BuyOfflineUpgrade()) { inventory.SaveGame(); return; }
+            ShowToast(economy.IsOfflineCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
         });
 
         Hook(openCaseBtn, OnOpenCase);
@@ -668,6 +677,7 @@ public partial class UIManager : MonoBehaviour
     {
         if (economy == null) return;
         FlushAchievementToasts();
+        ShowOfflineEarnings();
 
         SetText(creditsText, MoneyBalance(economy.credits - pendingPayout));
         if (keysView != null && keysView.activeInHierarchy) RefreshKeysView();
@@ -755,6 +765,7 @@ public partial class UIManager : MonoBehaviour
             $"Po zakupie: <color=#8FD166>{Fine(botNext)} / s</color>  (+{Fine(botNext - botNow)})");
 
         RefreshLuckUpgrade();
+        RefreshOfflineUpgrade();
 
         RefreshUpgradeButton(upgradeClickBtn, clickUpgradeRankText, "ULEPSZ KLIK", clickCost,
             economy.clickUpgradeLevel, economy.MaxClickLevel, economy.RankForClickLevel(economy.clickUpgradeLevel + 1));
@@ -804,6 +815,38 @@ public partial class UIManager : MonoBehaviour
 
         RefreshUpgradeButton(luckUpgradeBtn, luckUpgradeRankText, "ULEPSZ", economy.GetLuckUpgradeCost(),
             level, economy.MaxLuckLevel, economy.RankForLuckLevel(level + 1));
+    }
+
+    private void RefreshOfflineUpgrade()
+    {
+        int level = economy.offlineLevel;
+        bool atMax = level >= economy.offlineMaxLevel;
+        SetText(offlineUpgradeLevelText, $"Lv {level}");
+        SetText(offlineUpgradeInfoText,
+            $"Boty zarabiają poza grą przez:\n<color=#EDF0F4>{economy.GetOfflineMinutes(level):0} min</color>" +
+            (atMax ? "" : $"  →  <color=#8FD166>{economy.GetOfflineMinutes(level + 1):0} min</color>"));
+        RefreshUpgradeButton(offlineUpgradeBtn, offlineUpgradeRankText, "ULEPSZ", economy.GetOfflineUpgradeCost(),
+            level, economy.MaxOfflineLevel, economy.RankForOfflineLevel(level + 1));
+    }
+
+    // Komunikat o zarobkach z czasu nieobecności (przy starcie gry i po powrocie z tła)
+    private void ShowOfflineEarnings()
+    {
+        if (inventory == null || inventory.pendingOfflineEarnings <= 0) return;
+        double earned = inventory.pendingOfflineEarnings;
+        bool capped = inventory.pendingAwaySeconds > inventory.pendingOfflineSeconds + 1;
+        inventory.pendingOfflineEarnings = 0;
+        ShowToast($"Boty zarobiły +{Money(earned)} przez {DurationLabel(inventory.pendingOfflineSeconds)}" +
+                  (capped ? $"\n<size=75%>Nie było Cię {DurationLabel(inventory.pendingAwaySeconds)} — ulepsz Dochód offline, żeby liczyło się dłużej</size>" : ""),
+            MoneyGreen, 4.5f);
+    }
+
+    private static string DurationLabel(double seconds)
+    {
+        if (seconds < 60) return $"{seconds:0} s";
+        if (seconds < 3600) return $"{Math.Floor(seconds / 60):0} min";
+        if (seconds < 86400) return $"{Math.Floor(seconds / 3600):0} h {Math.Floor(seconds % 3600 / 60):0} min";
+        return $"{Math.Floor(seconds / 86400):0} d {Math.Floor(seconds % 86400 / 3600):0} h";
     }
 
     // ---------------------------------------------------------------- ranga

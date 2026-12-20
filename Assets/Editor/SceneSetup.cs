@@ -413,12 +413,15 @@ public static class SceneSetup
     {
         Header(panel, "ULEPSZENIA");
 
-        UpgradeCard(panel, "ClickUpgrade", "KLIKNIĘCIE", new Vector2(-525, -10),
+        // 4 karty po 380 px (panel ma ok. 1640 px szerokości)
+        UpgradeCard(panel, "ClickUpgrade", "KLIKNIĘCIE", new Vector2(-600, -10),
             out ui.clickUpgradeLevelText, out ui.clickUpgradeInfoText, out ui.clickUpgradeRankText, out ui.upgradeClickBtn, "UpgradeClickBtn", "ULEPSZ KLIK");
-        UpgradeCard(panel, "BotUpgrade", "BOTY", new Vector2(0, -10),
+        UpgradeCard(panel, "BotUpgrade", "BOTY", new Vector2(-200, -10),
             out ui.botUpgradeLevelText, out ui.botUpgradeInfoText, out ui.botUpgradeRankText, out ui.buyBotBtn, "BuyBotBtn", "KUP BOTA");
-        UpgradeCard(panel, "LuckUpgrade", "SZCZĘŚCIE", new Vector2(525, -10),
+        UpgradeCard(panel, "LuckUpgrade", "SZCZĘŚCIE", new Vector2(200, -10),
             out ui.luckUpgradeLevelText, out ui.luckUpgradeInfoText, out ui.luckUpgradeRankText, out ui.luckUpgradeBtn, "LuckUpgradeBtn", "ULEPSZ");
+        UpgradeCard(panel, "OfflineUpgrade", "DOCHÓD OFFLINE", new Vector2(600, -10),
+            out ui.offlineUpgradeLevelText, out ui.offlineUpgradeInfoText, out ui.offlineUpgradeRankText, out ui.offlineUpgradeBtn, "OfflineUpgradeBtn", "ULEPSZ");
     }
 
     // Karta ulepszenia: tytuł, poziom, opis (teraz / po ulepszeniu) i przycisk zakupu
@@ -426,25 +429,25 @@ public static class SceneSetup
         out TMP_Text levelText, out TMP_Text infoText, out TMP_Text rankText, out Button buyBtn, string btnName, string btnLabel)
     {
         Transform card = Child(panel, prefix + "Card");
-        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), pos, new Vector2(500, 640));
+        SetRect(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), pos, new Vector2(380, 640));
         Img(card, SurfaceColor, roundedSprite, true).raycastTarget = false;
 
-        TextMeshProUGUI titleText = Text(card, "Title", title, 34, TextAlignmentOptions.Center, MutedText, FontStyles.Bold);
-        SetRect(titleText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -36), new Vector2(460, 50));
-        titleText.characterSpacing = 6;
+        TextMeshProUGUI titleText = Text(card, "Title", title, 30, TextAlignmentOptions.Center, MutedText, FontStyles.Bold);
+        SetRect(titleText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -36), new Vector2(350, 50));
+        titleText.characterSpacing = 4;
 
         levelText = Text(card, "LevelText", "Lv 1", 96, TextAlignmentOptions.Center, GoldColor, FontStyles.Bold);
-        SetRect(levelText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -110), new Vector2(460, 120));
+        SetRect(levelText.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -110), new Vector2(350, 120));
 
-        infoText = Text(card, "InfoText", "", 26, TextAlignmentOptions.Center, MutedText);
-        SetRect(infoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -20), new Vector2(460, 130));
+        infoText = Text(card, "InfoText", "", 23, TextAlignmentOptions.Center, MutedText);
+        SetRect(infoText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -20), new Vector2(350, 130));
 
         // Między opisem a przyciskiem: limit poziomu na obecnej randze / informacja, że ranga jest za niska
-        rankText = Text(card, "RankLimitText", "", 22, TextAlignmentOptions.Center, MutedText, FontStyles.Bold);
-        SetRect(rankText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -118), new Vector2(460, 56));
+        rankText = Text(card, "RankLimitText", "", 20, TextAlignmentOptions.Center, MutedText, FontStyles.Bold);
+        SetRect(rankText.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -118), new Vector2(350, 56));
 
         buyBtn = Btn(card, btnName, btnLabel, GreenColor, 30);
-        SetRect(buyBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(420, 130));
+        SetRect(buyBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(330, 130));
     }
 
     private static void BuildCases(Transform panel, UIManager ui)

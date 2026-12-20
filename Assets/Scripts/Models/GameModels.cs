@@ -97,6 +97,7 @@ public class SaveData
     public int clickUpgradeLevel;
     public int botLevel;
     public int luckLevel;
+    public int offlineLevel;
     public List<DroppedItem> inventory = new List<DroppedItem>();
     public List<CaseStack> ownedCases = new List<CaseStack>();
     public int xp;

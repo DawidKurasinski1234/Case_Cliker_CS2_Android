@@ -31,6 +31,16 @@ public class EconomyManager : MonoBehaviour
     [Tooltip("Każdy poziom mnoży szanse na wszystko lepsze niż Mil-Spec (1 + bonus * poziom). 34 poziomy x 1.2% => zwrot ze skrzynek ok. 96%")]
     public float luckBonusPerLevel = 0.012f;
 
+    [Header("Dochód offline (ile czasu nieobecności liczą boty)")]
+    public int offlineLevel = 0;
+    public float offlineBaseMinutes = 10f;      // poziom 0
+    public float offlineMinutesPerLevel = 5f;   // 10 poziomów => 60 min
+    public double offlineBaseCost = 10.0;
+    public double offlineCostGrowth = 1.55;
+    [Tooltip("Maks. poziom = floor(naRangę * ranga): 0.6 => poziom 10 (60 min) dopiero na Global Elite")]
+    public float offlineLevelsPerRank = 0.6f;
+    public int offlineMaxLevel = 10;
+
     [Header("Limity poziomów na rangę (maks. poziom = baza + naRangę * ranga)")]
     public int clickLevelsBase = 5;
     public int clickLevelsPerRank = 3;
@@ -198,6 +208,27 @@ public class EconomyManager : MonoBehaviour
         if (level <= levelsBase) return 0;
         if (levelsPerRank <= 0) return int.MaxValue;
         return Mathf.CeilToInt((level - levelsBase) / (float)levelsPerRank);
+    }
+
+    // ---- dochód offline
+    public int MaxOfflineLevel => Mathf.Min(offlineMaxLevel, Mathf.FloorToInt(offlineLevelsPerRank * PlayerRank + 0.0001f));
+    public bool IsOfflineCapped => offlineLevel >= MaxOfflineLevel;
+    public int RankForOfflineLevel(int level) =>
+        level > offlineMaxLevel || offlineLevelsPerRank <= 0 ? int.MaxValue : Mathf.CeilToInt(level / offlineLevelsPerRank - 0.0001f);
+    public float GetOfflineMinutes(int level) => offlineBaseMinutes + offlineMinutesPerLevel * level;
+    public double OfflineCapSeconds => GetOfflineMinutes(offlineLevel) * 60.0;
+
+    public double GetOfflineUpgradeCost()
+    {
+        return Math.Round(offlineBaseCost * Math.Pow(offlineCostGrowth, offlineLevel), 2);
+    }
+
+    public bool BuyOfflineUpgrade()
+    {
+        if (IsOfflineCapped) return false;
+        if (!SpendCredits(GetOfflineUpgradeCost())) return false;
+        offlineLevel++;
+        return true;
     }
 
     public double GetLuckUpgradeCost()

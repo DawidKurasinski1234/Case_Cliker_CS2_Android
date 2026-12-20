@@ -258,6 +258,7 @@ public class InventoryAndSaveManager : MonoBehaviour
             clickUpgradeLevel = economyManager.clickUpgradeLevel,
             botLevel = economyManager.botLevel,
             luckLevel = economyManager.luckLevel,
+            offlineLevel = economyManager.offlineLevel,
             inventory = playerInventory,
             ownedCases = ownedCases,
             unlockedCases = purchasedCaseUnlocks,
@@ -293,6 +294,7 @@ public class InventoryAndSaveManager : MonoBehaviour
             economyManager.clickUpgradeLevel = data.clickUpgradeLevel;
             economyManager.botLevel = data.botLevel;
             economyManager.luckLevel = data.luckLevel;
+            economyManager.offlineLevel = data.offlineLevel;
             playerInventory = data.inventory ?? new List<DroppedItem>();
             ownedCases = data.ownedCases ?? new List<CaseStack>();
             purchasedCaseUnlocks = data.unlockedCases ?? new List<string>();
@@ -307,22 +309,9 @@ public class InventoryAndSaveManager : MonoBehaviour
             RelinkSkinsWithDatabase();
             if (achievementManager != null) achievementManager.SetState(data.achievementStats, data.claimedAchievements);
 
-            // Obliczanie zarobków Offline z Botów
-            if (!string.IsNullOrEmpty(data.lastSaveTime) && economyManager.botLevel > 0)
-            {
-                long temp = Convert.ToInt64(data.lastSaveTime);
-                DateTime oldDate = DateTime.FromBinary(temp);
-                TimeSpan difference = DateTime.UtcNow.Subtract(oldDate);
-
-                // Ograniczamy zarobki offline np. do max 8 godzin (28800 sekund) dla zachowania balansu
-                double secondsOffline = Math.Min(difference.TotalSeconds, 28800);
-                if (secondsOffline > 10) // Naliczamy tylko jeśli gracza nie było min. 10 sekund
-                {
-                    double offlineEarnings = Math.Round(secondsOffline * economyManager.GetCurrentPassiveIncome(), 2);
-                    economyManager.AddCredits(offlineEarnings);
-                    Debug.LogWarning($"[OFFLINE IDLE] Nie było Cię przez {secondsOffline:F0}s. Twoje boty zarobiły: +${offlineEarnings:F2}!");
-                }
-            }
+            // Zarobki offline z botów (od ostatniego zapisu, z limitem czasu z ulepszenia)
+            if (!string.IsNullOrEmpty(data.lastSaveTime))
+                GrantOfflineEarnings(DateTime.FromBinary(Convert.ToInt64(data.lastSaveTime)));
 
             Debug.Log($"Wczytano zapis gry! Portfel: ${economyManager.credits:F2}, Ekwipunek: {playerInventory.Count} szt.");
             OnInventoryChanged?.Invoke();
@@ -410,10 +399,42 @@ public class InventoryAndSaveManager : MonoBehaviour
         OnInventoryChanged?.Invoke();
     }
 
-    // Automatyczny zapis przy wyjściu z gry lub zminimalizowaniu jej na Androidzie
+    // Ostatnie naliczenie offline — UIManager pokazuje je jako komunikat i zeruje
+    [NonSerialized] public double pendingOfflineEarnings;
+    [NonSerialized] public double pendingOfflineSeconds;  // zaliczony czas (po limicie)
+    [NonSerialized] public double pendingAwaySeconds;     // faktyczny czas nieobecności
+    private DateTime? pausedAtUtc;
+
+    // Boty zarabiają za czas nieobecności, ale najwyżej EconomyManager.OfflineCapSeconds (ulepszenie "Dochód offline")
+    private void GrantOfflineEarnings(DateTime sinceUtc)
+    {
+        double away = DateTime.UtcNow.Subtract(sinceUtc).TotalSeconds;
+        if (away <= 10 || economyManager.botLevel <= 0) return; // krótkie przełączenie aplikacji się nie liczy
+        double seconds = Math.Min(away, economyManager.OfflineCapSeconds);
+        double earned = Math.Round(seconds * economyManager.GetCurrentPassiveIncome(), 2);
+        if (earned <= 0) return;
+        economyManager.AddCredits(earned);
+        pendingOfflineEarnings += earned;
+        pendingOfflineSeconds = seconds;
+        pendingAwaySeconds = away;
+        Debug.Log($"[OFFLINE] Nie było Cię {away:F0}s (zaliczone {seconds:F0}s). Boty zarobiły: +${earned:F2}");
+    }
+
+    // Automatyczny zapis przy wyjściu z gry lub zminimalizowaniu jej na Androidzie;
+    // po powrocie z tła naliczamy dochód offline (LoadGame działa tylko przy zimnym starcie)
     void OnApplicationPause(bool pauseStatus)
     {
-        if (pauseStatus) SaveGame();
+        if (pauseStatus)
+        {
+            SaveGame();
+            pausedAtUtc = DateTime.UtcNow;
+        }
+        else if (pausedAtUtc.HasValue)
+        {
+            GrantOfflineEarnings(pausedAtUtc.Value);
+            pausedAtUtc = null;
+            SaveGame();
+        }
     }
 
     void OnApplicationQuit()
