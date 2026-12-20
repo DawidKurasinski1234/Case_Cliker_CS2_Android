@@ -93,6 +93,7 @@ public static class SceneSetup
         CrashManager crash = Comp<CrashManager>(managerGo);
         BattleManager battle = Comp<BattleManager>(managerGo);
         JackpotManager jackpot = Comp<JackpotManager>(managerGo);
+        AudioManager audio = Comp<AudioManager>(managerGo);
 
         // Balans ekonomii żyje w kodzie (EconomyManager) — scena trzymała stare wartości z Inspektora, więc je resetujemy
         ResetToScriptDefaults(economy);
@@ -135,6 +136,10 @@ public static class SceneSetup
         achievements.battleManager = battle;
         achievements.jackpotManager = jackpot;
         jackpot.inventoryManager = inventory;
+        audio.economyManager = economy;
+        audio.caseOpener = caseOpener;
+        audio.rankManager = rank;
+        audio.inventoryManager = inventory;
         jackpot.upgraderManager = upgrader;
 
         // ---------------- canvas
@@ -1165,6 +1170,19 @@ public static class SceneSetup
 
         ui.settingsPricesText = Text(card, "PricesText", "", 28, TextAlignmentOptions.TopLeft, TextColor);
         SetRect(ui.settingsPricesText.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-60, -50));
+
+        // Dźwięk: głośność - / +, wyciszenie
+        Transform sound = Child(panel, "SoundCard");
+        SetRect(sound, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -250), new Vector2(900, 200));
+        Img(sound, SurfaceColor, roundedSprite, true).raycastTarget = false;
+        ui.soundText = Text(sound, "SoundText", "", 28, TextAlignmentOptions.TopLeft, TextColor);
+        SetRect(ui.soundText.transform, new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(360, -50));
+        ui.volumeDownBtn = Btn(sound, "VolumeDownBtn", "-", ButtonColor, 40);
+        SetRect(ui.volumeDownBtn.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-400, 0), new Vector2(90, 90));
+        ui.volumeUpBtn = Btn(sound, "VolumeUpBtn", "+", ButtonColor, 40);
+        SetRect(ui.volumeUpBtn.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-300, 0), new Vector2(90, 90));
+        ui.soundToggleBtn = Btn(sound, "SoundToggleBtn", "WYCISZ", ActiveColor, 24);
+        SetRect(ui.soundToggleBtn.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(250, 90));
     }
 
     private static void BuildRewardPopup(Transform canvas, UIManager ui)

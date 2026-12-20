@@ -27,6 +27,7 @@ public partial class UIManager
     private int jackpotRoomIndex;
     private bool jackpotAnimating;
     private bool jackpotPickerDuringRound;
+    private int lastCountdownSecond = -1;
     private readonly List<DroppedItem> jackpotSelection = new List<DroppedItem>();
 
     private void InitJackpot()
@@ -79,6 +80,11 @@ public partial class UIManager
             }
 
         SetText(jackpotPotText, $"PULA  <color=#8FD166>{Money(jackpot.Pot)}</color>");
+        // Odliczanie: piknięcie w każdej z ostatnich 5 sekund
+        int second = active ? Mathf.CeilToInt(jackpot.TimeLeft) : -1;
+        if (active && second <= 5 && second >= 1 && second != lastCountdownSecond) AudioManager.Sfx(Sound.Countdown);
+        lastCountdownSecond = second;
+
         SetText(jackpotTimerText, active
             ? $"<color=#{(jackpot.TimeLeft <= 5f ? "EB4B4B" : "E3AD38")}>0:{Mathf.CeilToInt(Mathf.Max(0f, jackpot.TimeLeft)):00}</color>"
             : jackpotAnimating ? "LOSOWANIE" : "<color=#AEB8C9>czeka na wkład</color>");
@@ -135,6 +141,7 @@ public partial class UIManager
     private void RefreshJackpotPlayers()
     {
         if (jackpotPlayersList == null || jackpot == null) return;
+        if (jackpot.IsActive) AudioManager.Sfx(Sound.Deposit); // ktoś dorzucił skiny
         ClearChildren(jackpotPlayersList);
         foreach (JackpotPlayer p in jackpot.players.OrderByDescending(p => p.isPlayer).ThenByDescending(p => p.Value))
             CreateJackpotRow(p);
@@ -231,10 +238,12 @@ public partial class UIManager
             RouletteLane lane = CreateJackpotLane(result, height, tileWidth);
             float startX = -(tileWidth * 0.5f);
             float duration = rouletteDuration;
+            int lastTile = int.MinValue;
             for (float t = 0f; t < duration; t += AnimDelta)
             {
                 float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / duration), 4f);
                 lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);
+                TickOnTile(lane.strip, tileWidth, ref lastTile, Sound.WheelTick); // inny dźwięk niż skrzynki
                 yield return null;
             }
             lane.strip.anchoredPosition = new Vector2(lane.endX, 0f);
@@ -251,6 +260,7 @@ public partial class UIManager
                 : $"Wygrywa {result.winner.name} ({(winnerChance * 100).ToString("0.0", Inv)}%)\n<size=75%>Pula {Money(result.pot)} — Twoja szansa była {(result.playerChance * 100).ToString("0.0", Inv)}%</size>";
             jackpotResultText.color = result.won ? MoneyGreen : ErrorRed;
         }
+        AudioManager.Sfx(result.won ? Sound.Win : Sound.Lose);
         jackpotAnimating = false;
         RefreshJackpot();
         RefreshHud();

@@ -350,6 +350,7 @@ public partial class UIManager
                 RouletteLane a = CreateRouletteLane(round.container, round.playerItem, 0f, height, tileWidth, duration, battlePlayerLane);
                 RouletteLane b = CreateRouletteLane(round.container, round.botItem, 0f, height, tileWidth, duration + 0.25f, battleBotLane);
                 float startX = -(tileWidth * 0.5f);
+                int lastTile = int.MinValue;
                 for (float t = 0f; t < b.duration && !skipBattle; t += AnimDelta)
                 {
                     foreach (RouletteLane lane in new[] { a, b })
@@ -357,8 +358,11 @@ public partial class UIManager
                         float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / lane.duration), 4f);
                         lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);
                     }
+                    TickOnTile(b.strip, tileWidth, ref lastTile, Sound.CaseTick); // tiki z jednego paska (bota — kręci się dłużej)
                     yield return null;
                 }
+                if (!skipBattle && AudioManager.Instance != null)
+                    AudioManager.Instance.Reveal(BestRarity(new[] { round.playerItem, round.botItem }));
                 foreach (RouletteLane lane in new[] { a, b })
                 {
                     lane.strip.anchoredPosition = new Vector2(lane.endX, 0f);
@@ -380,6 +384,7 @@ public partial class UIManager
         }
 
         SetText(battleRoundText, result.won ? "<color=#8FD166>WYGRANA</color>" : "<color=#EB4B4B>PRZEGRANA</color>");
+        AudioManager.Sfx(result.won ? Sound.Win : Sound.Lose);
         if (battleResultText != null)
         {
             double lootValue = result.loot.Sum(i => (double)i.finalPrice);

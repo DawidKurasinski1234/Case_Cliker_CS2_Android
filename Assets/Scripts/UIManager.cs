@@ -280,22 +280,22 @@ public partial class UIManager : MonoBehaviour
         Hook(clickAreaBtn, OnClickArea);
         Hook(upgradeClickBtn, () =>
         {
-            if (economy.BuyClickUpgrade()) return;
+            if (economy.BuyClickUpgrade()) { AudioManager.Sfx(Sound.Upgrade); return; }
             ShowToast(economy.IsClickCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
         });
         Hook(buyBotBtn, () =>
         {
-            if (economy.BuyBotUpgrade()) return;
+            if (economy.BuyBotUpgrade()) { AudioManager.Sfx(Sound.Upgrade); return; }
             ShowToast(economy.IsBotCapped ? "Ranga za niska na kolejnego bota!" : "Za mało środków na bota!", ErrorRed);
         });
         Hook(luckUpgradeBtn, () =>
         {
-            if (economy.BuyLuckUpgrade()) return;
+            if (economy.BuyLuckUpgrade()) { AudioManager.Sfx(Sound.Upgrade); return; }
             ShowToast(economy.IsLuckCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
         });
         Hook(offlineUpgradeBtn, () =>
         {
-            if (economy.BuyOfflineUpgrade()) { inventory.SaveGame(); return; }
+            if (economy.BuyOfflineUpgrade()) { inventory.SaveGame(); AudioManager.Sfx(Sound.Upgrade); return; }
             ShowToast(economy.IsOfflineCapped ? "Ranga za niska na kolejny poziom!" : "Za mało środków na ulepszenie!", ErrorRed);
         });
 
@@ -418,7 +418,21 @@ public partial class UIManager : MonoBehaviour
         SelectMinigame(0);
         RefreshAchievementsTab();
         RefreshHud();
+
+        // Stuknięcie dla zwykłych przycisków (zakładki, kategorie i minigry mają własny dźwięk, klikanie też)
+        if (AudioManager.Instance != null)
+        {
+            List<Button> exclude = new List<Button> { clickAreaBtn };
+            if (tabButtons != null) exclude.AddRange(tabButtons);
+            if (minigameButtons != null) exclude.AddRange(minigameButtons);
+            if (caseCategoryButtons != null) exclude.AddRange(caseCategoryButtons);
+            AudioManager.Instance.AddTapSounds(transform, exclude.ToArray());
+        }
+        InitSoundSettings();
+        uiReady = true;
     }
+
+    private bool uiReady; // po Start — zmiany zakładek z inicjalizacji nie grają dźwięku
 
     void OnDestroy()
     {
@@ -467,6 +481,7 @@ public partial class UIManager : MonoBehaviour
     public void ShowTab(int index)
     {
         if (MinigameBusy && index != TabMinigames) return; // nie zamykamy minigry w trakcie rundy
+        if (uiReady && index != currentTab) AudioManager.Sfx(Sound.Tab);
         if (contractMode && index != TabInventory) ToggleContractMode(); // wyjście z zakładki zamyka kontrakt
         if (collectionsMode && index != TabInventory) ToggleCollections(); // ... i kolekcje
         if (selectMode && index != TabInventory) ToggleSelectMode();      // ... i zaznaczanie
@@ -519,6 +534,7 @@ public partial class UIManager : MonoBehaviour
     {
         if (achievementToasts.Count == 0 || isRolling || MinigameBusy || Time.unscaledTime < nextAchievementToastTime) return;
         AchievementDef a = achievementToasts.Dequeue();
+        AudioManager.Sfx(Sound.Achievement);
         ShowToast($"OSIĄGNIĘCIE: {a.title}!\n<size=80%><color=#D8DDE5>Odbierz nagrodę w Osiągnięciach</color></size>", GoldColor, 3f);
         nextAchievementToastTime = Time.unscaledTime + 3.2f;
     }
@@ -638,6 +654,7 @@ public partial class UIManager : MonoBehaviour
     private void OnClaimAchievement(AchievementDef a)
     {
         if (!achievements.TryClaim(a)) return;
+        AudioManager.Sfx(Sound.Claim);
         ShowToast($"Nagroda odebrana: {a.title}", MoneyGreen);
         RefreshHud();
     }
@@ -672,6 +689,7 @@ public partial class UIManager : MonoBehaviour
     private void SelectMinigame(int index)
     {
         if (MinigameBusy) return;
+        if (uiReady && index != currentMinigame) AudioManager.Sfx(Sound.Tab);
         currentMinigame = index;
         if (minigameButtons != null)
             for (int i = 0; i < minigameButtons.Length; i++) SetSelected(minigameButtons[i], i == index);
@@ -925,6 +943,7 @@ public partial class UIManager : MonoBehaviour
     private void SelectCaseCategory(int index)
     {
         if (isRolling) return;
+        if (uiReady && index != caseCategory) AudioManager.Sfx(Sound.Tab);
         categorySelection[caseCategory] = currentCaseIndex;
         caseCategory = Mathf.Clamp(index, 0, CaseCategories.Length - 1);
         currentCaseIndex = categorySelection[caseCategory];
@@ -969,6 +988,7 @@ public partial class UIManager : MonoBehaviour
         int amount = KeyBuyAmounts[buttonIndex] > 0 ? KeyBuyAmounts[buttonIndex] : economy.GetMaxAffordableKeys();
         if (amount > 0 && economy.BuyKeys(amount))
         {
+            AudioManager.Sfx(Sound.Buy);
             ShowToast($"Kupiono klucze: +{amount}", MoneyGreen);
             RefreshHud();
             RefreshKeysView();
@@ -1186,13 +1206,17 @@ public partial class UIManager : MonoBehaviour
         if (!IsUnlocked(c))
         {
             if (caseOpener.TryUnlockCase(c, out string unlockError))
+            {
+                AudioManager.Sfx(Sound.Buy);
                 ShowToast($"Odblokowano: {c.name}!", GoldColor, 2.5f);
+            }
             else
                 ShowToast(unlockError, ErrorRed);
             return;
         }
 
         if (!caseOpener.TryBuyCase(c, out string error)) ShowToast(error, ErrorRed);
+        else AudioManager.Sfx(Sound.Buy);
     }
 
     private void OnSellCase()
@@ -1201,7 +1225,10 @@ public partial class UIManager : MonoBehaviour
         if (c == null) return;
 
         if (caseOpener.TrySellCase(c, out double earned, out string error))
+        {
+            AudioManager.Sfx(Sound.Sell);
             ShowToast($"Sprzedano skrzynkę za {Money(earned)}", MoneyGreen);
+        }
         else
             ShowToast(error, ErrorRed);
     }
@@ -1306,6 +1333,9 @@ public partial class UIManager : MonoBehaviour
 
         float longest = lanes[lanes.Count - 1].duration;
         float startX = -(tileWidth * 0.5f);
+        // Tiki tylko z najdłużej kręcącego się paska (jeden głos) — kilka skrzynek naraz nie nakłada dźwięków
+        RouletteLane tickLane = lanes[lanes.Count - 1];
+        int lastTile = int.MinValue;
         for (float t = 0f; t < longest && !skipRoulette; t += AnimDelta)
         {
             foreach (RouletteLane lane in lanes)
@@ -1314,8 +1344,10 @@ public partial class UIManager : MonoBehaviour
                 float k = 1f - Mathf.Pow(1f - p, 4f); // ease-out: szybki start, długie hamowanie
                 lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);
             }
+            TickOnTile(tickLane.strip, tileWidth, ref lastTile, Sound.CaseTick);
             yield return null;
         }
+        if (AudioManager.Instance != null) AudioManager.Instance.Reveal(BestRarity(rewards));
 
         // Podświetlenie wygranych kafelków i krótka pauza przed podsumowaniem
         foreach (RouletteLane lane in lanes)
@@ -1331,6 +1363,21 @@ public partial class UIManager : MonoBehaviour
         if (multi) ShowMultiReward($"OTWARTO {rewards.Count} × {c.name}", rewards);
         else ShowReward(rewards[0], false);
     }
+
+    // Tik, gdy pod znacznikiem pojawia się kolejny kafelek paska
+    private static void TickOnTile(RectTransform strip, float tileWidth, ref int lastTile, Sound sound)
+    {
+        int tile = Mathf.FloorToInt(-strip.anchoredPosition.x / (tileWidth + RouletteGap));
+        if (tile == lastTile) return;
+        if (lastTile != int.MinValue && AudioManager.Instance != null) AudioManager.Instance.Tick(sound);
+        lastTile = tile;
+    }
+
+    private static string BestRarity(IEnumerable<DroppedItem> items) =>
+        items.Where(i => i != null && i.baseSkin != null)
+             .Select(i => i.baseSkin.rarity)
+             .OrderByDescending(r => Array.IndexOf(RarityOrder, r))
+             .FirstOrDefault() ?? "Mil-Spec";
 
     // Jeden pasek: ciemna ramka, maska, pasek kafelków i złoty znacznik na środku
     private RouletteLane CreateRouletteLane(WeaponCase c, DroppedItem reward, float y, float height, float tileWidth, float duration,
@@ -1828,6 +1875,7 @@ public partial class UIManager : MonoBehaviour
         int count = buyManyQty;
         if (caseOpener.TryBuyCases(c, count, out string error))
         {
+            AudioManager.Sfx(Sound.Buy);
             ShowToast($"Kupiono {count} × {c.name}", MoneyGreen);
             CloseBuyMany();
         }
@@ -2192,7 +2240,10 @@ public partial class UIManager : MonoBehaviour
         if (Cases == null) return;
         WeaponCase c = Cases[selectedCollection];
         if (inventory.TryClaimCollection(c))
+        {
+            AudioManager.Sfx(Sound.Claim);
             ShowToast($"Kolekcja ukończona!  +{inventory.collectionRewardCases} × {c.name}", GoldColor, 3f);
+        }
         else
             ShowToast("Najpierw zbierz wszystkie przedmioty z kolekcji", ErrorRed);
     }
@@ -2347,6 +2398,8 @@ public partial class UIManager : MonoBehaviour
         }
         contract.Clear();
         RefreshContract();
+        AudioManager.Sfx(Sound.Contract);
+        if (AudioManager.Instance != null) AudioManager.Instance.Reveal(result.baseSkin.rarity);
         ShowReward(result, false, "KONTRAKT");
     }
 
@@ -2554,6 +2607,7 @@ public partial class UIManager : MonoBehaviour
 
     private void SetUpgraderResult(string text, bool won)
     {
+        AudioManager.Sfx(won ? Sound.Win : Sound.Lose);
         if (upgraderResultText == null) return;
         upgraderResultText.text = text;
         upgraderResultText.color = won ? MoneyGreen : ErrorRed;
@@ -2571,10 +2625,18 @@ public partial class UIManager : MonoBehaviour
         float endAngle = -(360f * 5f + roll * 360f);
         const float duration = 2.8f;
 
+        int lastSegment = int.MinValue;
         for (float t = 0f; t < duration; t += AnimDelta)
         {
             float k = 1f - Mathf.Pow(1f - t / duration, 3f); // ease-out cubic
-            if (wheelPointer != null) wheelPointer.localEulerAngles = new Vector3(0f, 0f, Mathf.Lerp(startAngle, endAngle, k));
+            float angle = Mathf.Lerp(startAngle, endAngle, k);
+            if (wheelPointer != null) wheelPointer.localEulerAngles = new Vector3(0f, 0f, angle);
+            int segment = Mathf.FloorToInt(angle / 15f); // tik co 15° — zwalnia razem z kołem
+            if (segment != lastSegment)
+            {
+                if (lastSegment != int.MinValue && AudioManager.Instance != null) AudioManager.Instance.Tick(Sound.WheelTick);
+                lastSegment = segment;
+            }
             yield return null;
         }
         if (wheelPointer != null) wheelPointer.localEulerAngles = new Vector3(0f, 0f, endAngle);
@@ -2819,6 +2881,7 @@ public partial class UIManager : MonoBehaviour
     public void ShowToast(string message, Color color, float duration = 1.8f)
     {
         if (toastText == null || string.IsNullOrEmpty(message)) return;
+        if (color == ErrorRed) AudioManager.Sfx(Sound.Error);
         if (toastRoutine != null) StopCoroutine(toastRoutine);
         toastRoutine = StartCoroutine(ToastRoutine(message, color, duration));
     }

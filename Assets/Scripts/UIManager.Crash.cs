@@ -184,6 +184,8 @@ public partial class UIManager
 
     private void HandleCrashed(float point)
     {
+        if (AudioManager.Instance != null) AudioManager.Instance.CrashLoop(false);
+        AudioManager.Sfx(Sound.CrashBoom);
         DrawCrashGraph(crash.Elapsed, true); // czerwony wykres zostaje do kolejnej rundy
         SetText(crashMultiplierText, $"<color=#EB4B4B>CRASH\nx{point.ToString("0.00", Inv)}</color>");
         if (crashResultText != null)
@@ -197,6 +199,8 @@ public partial class UIManager
 
     private void HandleCashedOut(CrashCashout result)
     {
+        if (AudioManager.Instance != null) AudioManager.Instance.CrashLoop(false);
+        AudioManager.Sfx(Sound.CashOut);
         DrawCrashGraph(crash.Elapsed, false);
         SetText(crashMultiplierText, $"<color=#8FD166>x{result.multiplier.ToString("0.00", Inv)}</color>");
         if (crashResultText != null)
@@ -217,6 +221,7 @@ public partial class UIManager
     {
         if (crash == null || !crash.IsRunning || crashView == null || !crashView.activeInHierarchy) return;
         float m = crash.CurrentMultiplier;
+        if (AudioManager.Instance != null) AudioManager.Instance.CrashLoop(true, m); // ton rośnie z mnożnikiem
         SetText(crashMultiplierText, $"x{m.ToString("0.00", Inv)}");
         DrawCrashGraph(crash.Elapsed, false);
     }

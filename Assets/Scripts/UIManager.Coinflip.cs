@@ -104,6 +104,8 @@ public partial class UIManager
         RefreshCoinflip();
 
         const float duration = 2.2f;
+        AudioManager.Sfx(Sound.CoinWhoosh);
+        int lastTurns = 0;
         int halfTurns = 10 + (result.resultCT == coinShowsCT ? 0 : 1); // parzysta liczba półobrotów = ta sama strona
         bool startCT = coinShowsCT;
         for (float t = 0f; t < duration; t += AnimDelta)
@@ -111,6 +113,7 @@ public partial class UIManager
             float k = 1f - Mathf.Pow(1f - t / duration, 3f); // ease-out cubic
             float angle = k * halfTurns * Mathf.PI;
             int turns = Mathf.FloorToInt(angle / Mathf.PI + 0.5f);
+            if (turns != lastTurns) { AudioManager.Sfx(Sound.CoinFlipTick, 1f + 0.03f * turns); lastTurns = turns; }
             ShowCoinFace(turns % 2 == 0 ? startCT : !startCT);
             if (coinRect != null)
             {
@@ -125,6 +128,8 @@ public partial class UIManager
             coinRect.anchoredPosition = new Vector2(coinRect.anchoredPosition.x, coinBaseY);
         }
         ShowCoinFace(result.resultCT);
+        AudioManager.Sfx(Sound.CoinLand);
+        AudioManager.Sfx(result.won ? Sound.Win : Sound.Lose);
 
         pendingPayout = 0;
         coinFlipping = false;
