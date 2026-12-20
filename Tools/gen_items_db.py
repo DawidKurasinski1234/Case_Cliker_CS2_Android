@@ -33,6 +33,31 @@ ITEM_RARITY = {'rarity_rare': 'Mil-Spec', 'rarity_mythical': 'Restricted',
                'rarity_legendary': 'Classified', 'rarity_ancient': 'Covert'}
 TIERS = ['Consumer', 'Industrial', 'Mil-Spec', 'Restricted', 'Classified', 'Covert', 'Gold']
 
+# Ikona pojemnika. Unity nie wczytuje SVG (część nowych kolekcji ma tylko ikonę .svg w repo ByMykel):
+# najpierw próbujemy wersji PNG z tego samego repo ("<nazwa>_png.png"), a gdy jej nie ma — ikona najrzadszego skina.
+_png_exists = {}
+
+def png_variant_exists(url):
+    if url not in _png_exists:
+        import urllib.request
+        try:
+            req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'cc2-db-gen'})
+            _png_exists[url] = urllib.request.urlopen(req, timeout=20).status == 200
+        except Exception:
+            _png_exists[url] = False
+    return _png_exists[url]
+
+def container_image(image, skins):
+    if not image or not image.lower().endswith('.svg'):
+        return img(image)
+    png = image[:-4] + '_png.png'
+    if png_variant_exists(png):
+        print(f"  ikona SVG -> PNG: {png.rsplit('/', 1)[-1]}")
+        return img(png)
+    best = max(skins, key=lambda s: (TIERS.index(s['rarity']), s['basePrice'])) if skins else None
+    print(f"  ikona SVG bez PNG -> skin: {best['name'] if best else '(brak)'}")
+    return best['imageUrl'] if best else ''
+
 # Ceny zastępcze (do czasu pobrania cen z rynku Steam) — przedziały wg rzadkości
 CASE_RANGES = {'Mil-Spec': (0.05, 0.40), 'Restricted': (0.40, 2.50), 'Classified': (2.50, 12.0),
                'Covert': (12.0, 90.0), 'Gold': (100.0, 800.0)}
@@ -46,6 +71,9 @@ CASE_ROLL = {'Mil-Spec': 0.7992, 'Restricted': 0.1598, 'Classified': 0.032, 'Cov
 WEAR_AVG = 0.07 * 2.2 + 0.08 * 1.4 + 0.23 * 1.0 + 0.07 * 0.8 + 0.55 * 0.65  # jak w fetch_prices.py
 WEAR_ST = 0.91 * 1.15  # skrzynki: średni mnożnik zużycia x StatTrak (historyczna wartość — nie zmieniamy balansu skrzynek)
 KEY = 2.49; RTP = 0.70; RANKS = 18
+# Kolekcje: minimalna cena pakietu rośnie z rangą ($1 na starcie, ok. $5 na końcu) — ceny skinów są skalowane
+# w górę, a nie sama cena pakietu, więc zwrot dalej wynosi RTP. Musi zgadzać się z CaseOpener.CollectionMinCost.
+COLLECTION_MIN_BASE = 1.00; COLLECTION_MIN_PER_RANK = 0.25
 
 
 def h(s):
@@ -134,6 +162,8 @@ for category in CATEGORY_ORDER:
             ev *= WEAR_ST
             cost = round(max(0.10, ev / RTP - KEY), 2)
         else:
+            # Kolekcje map: starsze = rzadsze i cenniejsze skiny (jak przy skrzynkach), x1 .. x5
+            m = 1 + 4 * t if category == 'collection' else 1.0
             for s in c['contains'] + c['contains_rare']:
                 name = item_name(category, s)
                 if name in seen: continue
@@ -144,7 +174,7 @@ for category in CATEGORY_ORDER:
                     ranges = PIN_RANGES if category == 'pin' else STICKER_RANGES
                 if r is None: continue
                 seen.add(name)
-                entry = dict(id=s['id'], name=name, rarity=r, basePrice=price(name, r, 1.0, ranges), imageUrl=img(s['image']))
+                entry = dict(id=s['id'], name=name, rarity=r, basePrice=price(name, r, m, ranges), imageUrl=img(s['image']))
                 if category == 'souvenir': entry['souvenir'] = True
                 elif category == 'collection': entry['noStatTrak'] = True
                 else: entry['noWear'] = True
@@ -156,12 +186,17 @@ for category in CATEGORY_ORDER:
                 g = [s['basePrice'] for s in skins if s['rarity'] == r]
                 ev += p * sum(g) / len(g)
             if category in ('souvenir', 'collection'): ev *= WEAR_AVG
+            floor = COLLECTION_MIN_BASE + COLLECTION_MIN_PER_RANK * req
+            if category == 'collection' and ev / RTP < floor:
+                f = floor / (ev / RTP)  # podnosimy ceny skinów, a nie samą cenę pakietu — zwrot bez zmian
+                for sk in skins: sk['basePrice'] = round(sk['basePrice'] * f, 2)
+                ev *= f
             cost = round(max(0.10, ev / RTP), 2)
 
         cid = slug(c['name'])
         while cid in used_ids: cid += '_2'
         used_ids.add(cid)
-        entry = dict(id=cid, name=c['name'], unlockCost=cost, requiredRank=req, imageUrl=img(c['image']), skins=skins)
+        entry = dict(id=cid, name=c['name'], unlockCost=cost, requiredRank=req, imageUrl=container_image(c['image'], skins), skins=skins)
         if category != 'case': entry['category'] = category
         out['cases'].append(entry)
         if category == 'case' or i % 25 == 0:

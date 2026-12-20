@@ -16,6 +16,7 @@ using UnityEngine.Networking;
 public class SteamMarketManager : MonoBehaviour
 {
     public DatabaseManager databaseManager;
+    public CaseOpener caseOpener; // ceny pakietów kolekcji liczone z cen skinów
     public InventoryAndSaveManager inventoryManager; // przeliczenie wartości ekwipunku po aktualizacji cen
 
     [Header("Ceny (zrzut z rynku Steam)")]
@@ -148,6 +149,7 @@ public class SteamMarketManager : MonoBehaviour
             PricesUpdatedUtc = when;
         }
 
+        if (caseOpener != null) caseOpener.RepriceCollections();
         if (inventoryManager != null) inventoryManager.RepriceInventory();
         Debug.Log($"[CENY] {source}: zaktualizowano ceny {updated} skinów (zrzut z {snapshot.updatedUtc}).");
         OnPricesUpdated?.Invoke();

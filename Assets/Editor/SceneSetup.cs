@@ -104,6 +104,7 @@ public static class SceneSetup
         inventory.economyManager = economy;
         inventory.databaseManager = database;
         market.databaseManager = database;
+        market.caseOpener = caseOpener;
         market.inventoryManager = inventory;
         upgrader.economyManager = economy;
         upgrader.databaseManager = database;

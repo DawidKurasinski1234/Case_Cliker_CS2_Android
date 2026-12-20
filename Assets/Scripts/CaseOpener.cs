@@ -23,6 +23,13 @@ public class CaseOpener : MonoBehaviour
     [Tooltip("Sprzedaż skrzynki = taka część ceny zakupu")]
     public float caseSellRatio = 0.5f;
 
+    [Header("Ceny pakietów kolekcji (liczone z cen skinów w środku)")]
+    [Tooltip("Zwrot z pakietu kolekcji: cena = wartość oczekiwana dropu / ten współczynnik")]
+    public float collectionRtp = 0.70f;
+    [Tooltip("Minimalna cena pakietu = baza + naRangę x wymagana ranga (jak COLLECTION_MIN_* w Tools/gen_items_db.py)")]
+    public float collectionMinBase = 1.00f;
+    public float collectionMinPerRank = 0.25f;
+
     public event Action<WeaponCase> OnCaseDropped;
     public event Action<WeaponCase, DroppedItem> OnCaseOpened; // osiągnięcia
 
@@ -218,6 +225,54 @@ public class CaseOpener : MonoBehaviour
         string stTag = reward.isStatTrak ? "[StatTrak™] " : "";
         Debug.Log($"OTWARTO {targetCase.name}: {stTag}{reward.baseSkin.name} ({reward.wear}) -> Wartość: ${reward.finalPrice:F2}");
         return reward;
+    }
+
+    // Cena pakietu kolekcji z aktualnych cen skinów (po pobraniu cen ze Steam stare kolekcje z drogimi skinami
+    // drożeją, a ich zwrot zostaje ok. collectionRtp). Wołane po każdej aktualizacji cen.
+    public void RepriceCollections()
+    {
+        if (databaseManager == null || databaseManager.loadedDatabase == null) return;
+        int changed = 0;
+        foreach (WeaponCase c in databaseManager.loadedDatabase.cases)
+        {
+            if (c.Category != ContainerCategory.Collection || c.skins == null || c.skins.Count == 0) continue;
+            double ev = GetExpectedDropValue(c);
+            double floor = collectionMinBase + collectionMinPerRank * c.requiredRank;
+            float cost = (float)Math.Round(Math.Max(floor, ev / collectionRtp), 2);
+            if (Math.Abs(cost - c.unlockCost) > 0.005f) { c.unlockCost = cost; changed++; }
+        }
+        if (changed > 0) Debug.Log($"[CENY] Przeliczono ceny {changed} pakietów kolekcji");
+    }
+
+    // Wartość oczekiwana dropu z pojemnika bez noży (szanse jak w RollTier, bez bonusu Szczęścia),
+    // uśredniona po stanach zużycia (rozkład floatu 0..1) i StatTraku
+    public double GetExpectedDropValue(WeaponCase c)
+    {
+        List<string> present = TierOrder.Where(t => c.skins.Any(s => s.rarity == t)).ToList();
+        if (present.Count == 0) return 0;
+        double total = 0;
+        for (int i = 0; i < present.Count; i++) total += Math.Pow(5, -i);
+
+        (string wear, float p)[] wears =
+        {
+            ("Factory New", 0.07f), ("Minimal Wear", 0.08f), ("Field-Tested", 0.23f), ("Well-Worn", 0.07f), ("Battle-Scarred", 0.55f)
+        };
+        double ev = 0;
+        for (int i = 0; i < present.Count; i++)
+        {
+            List<WeaponSkin> group = c.skins.Where(s => s.rarity == present[i]).ToList();
+            double tierAvg = 0;
+            foreach (WeaponSkin s in group)
+            {
+                double v = 0;
+                if (s.noWear) v = CalculatePrice(s, "", false);
+                else foreach ((string wear, float p) in wears) v += p * CalculatePrice(s, wear, false);
+                if (s.CanBeStatTrak) v *= 0.9 + 0.1 * StatTrakMultiplier; // 10% szans na StatTrak
+                tierAvg += v / group.Count;
+            }
+            ev += Math.Pow(5, -i) / total * tierAvg;
+        }
+        return ev;
     }
 
     // Otwarcie poza TryOpenCase (np. w bitwie) — tylko powiadomienie dla osiągnięć
