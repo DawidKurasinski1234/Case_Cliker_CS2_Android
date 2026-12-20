@@ -1330,6 +1330,7 @@ public partial class UIManager : MonoBehaviour
             rouletteTitleText.rectTransform.anchoredPosition = rouletteLanesRoot.anchoredPosition + new Vector2(0f, totalHeight / 2f + 50f);
         roulettePopup.SetActive(true);
         roulettePopup.transform.SetAsLastSibling();
+        AudioManager.Sfx(Sound.CaseOpen);
 
         float longest = lanes[lanes.Count - 1].duration;
         float startX = -(tileWidth * 0.5f);
@@ -1344,7 +1345,9 @@ public partial class UIManager : MonoBehaviour
                 float k = 1f - Mathf.Pow(1f - p, 4f); // ease-out: szybki start, długie hamowanie
                 lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);
             }
-            TickOnTile(tickLane.strip, tileWidth, ref lastTile, Sound.CaseTick);
+            // Napięcie pod koniec: przy hamowaniu tiki odrobinę wyżej
+            float tension = Mathf.Clamp01((t / tickLane.duration - 0.75f) / 0.25f);
+            TickOnTile(tickLane.strip, tileWidth, ref lastTile, Sound.CaseTick, 1f + 0.07f * tension);
             yield return null;
         }
         if (AudioManager.Instance != null) AudioManager.Instance.Reveal(BestRarity(rewards));
@@ -1365,11 +1368,11 @@ public partial class UIManager : MonoBehaviour
     }
 
     // Tik, gdy pod znacznikiem pojawia się kolejny kafelek paska
-    private static void TickOnTile(RectTransform strip, float tileWidth, ref int lastTile, Sound sound)
+    private static void TickOnTile(RectTransform strip, float tileWidth, ref int lastTile, Sound sound, float pitch = 1f)
     {
         int tile = Mathf.FloorToInt(-strip.anchoredPosition.x / (tileWidth + RouletteGap));
         if (tile == lastTile) return;
-        if (lastTile != int.MinValue && AudioManager.Instance != null) AudioManager.Instance.Tick(sound);
+        if (lastTile != int.MinValue && AudioManager.Instance != null) AudioManager.Instance.Tick(sound, pitch * UnityEngine.Random.Range(0.98f, 1.02f));
         lastTile = tile;
     }
 

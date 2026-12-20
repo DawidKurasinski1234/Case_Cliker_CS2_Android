@@ -30,6 +30,7 @@ public enum Sound
     Countdown,    // ostatnie sekundy odliczania (Jackpot)
     Deposit,      // ktoś wrzuca skiny do puli
     Contract,     // podpisanie kontraktu
+    CaseOpen,     // otwarcie skrzynki: przekręcenie klucza i zatrzask, przed ruletką
 }
 
 // Dźwięki gry. Domyślnie wszystkie są syntetyzowane w kodzie przy starcie (bez plików i licencji);
@@ -305,9 +306,12 @@ public class AudioManager : MonoBehaviour
                 AddTone(b, 0.035f, 0.045f, 1350, 1350, Wave.Triangle, 0.5f, 0.002f, 6f);
                 break;
             case Sound.CaseTick:
-                b = Buf(0.03f);
-                AddTone(b, 0, 0.03f, 2400, 1800, Wave.Square, 0.5f, 0.0005f, 10f);
-                AddNoise(b, 0, 0.012f, 0.5f, 0.7f, 10f);
+                // Suchy plastikowy "tk": ostry transjent szumu + krótkie "ciało" w średnicy, bez wysokiego tonu
+                b = Buf(0.028f);
+                AddNoise(b, 0, 0.006f, 0.9f, 0.9f, 7f);
+                AddNoise(b, 0, 0.018f, 0.45f, 0.35f, 9f);
+                AddTone(b, 0, 0.016f, 1450, 900, Wave.Triangle, 0.55f, 0.0003f, 9f);
+                AddTone(b, 0, 0.022f, 420, 300, Wave.Sine, 0.45f, 0.0003f, 8f);
                 break;
             case Sound.WheelTick:
                 b = Buf(0.045f);
@@ -413,6 +417,17 @@ public class AudioManager : MonoBehaviour
                 AddTone(b, 0, 0.1f, 600, 900, Wave.Triangle, 0.5f, 0.002f, 4f);
                 AddNoise(b, 0, 0.03f, 0.2f, 0.5f, 8f);
                 break;
+            case Sound.CaseOpen:
+                // Klucz w zamku (dwa kliknięcia), zatrzask i krótkie metaliczne "szurnięcie" otwieranej skrzynki
+                b = Buf(0.55f);
+                AddNoise(b, 0f, 0.012f, 0.8f, 0.85f, 6f);
+                AddTone(b, 0f, 0.03f, 900, 600, Wave.Triangle, 0.5f, 0.0005f, 8f);
+                AddNoise(b, 0.09f, 0.014f, 0.9f, 0.85f, 6f);
+                AddTone(b, 0.09f, 0.04f, 700, 380, Wave.Triangle, 0.6f, 0.0005f, 7f);
+                AddTone(b, 0.1f, 0.05f, 140, 90, Wave.Sine, 0.7f, 0.001f, 6f);
+                AddNoise(b, 0.17f, 0.3f, 0.35f, 0.12f, 3f);
+                AddTone(b, 0.17f, 0.32f, 1250, 1600, Wave.Sine, 0.12f, 0.02f, 3f);
+                break;
             case Sound.Contract:
                 b = Buf(0.6f);
                 AddNoise(b, 0, 0.25f, 0.35f, 0.3f, 3f); // "podpis" — szelest
@@ -447,12 +462,35 @@ public class AudioManager : MonoBehaviour
             default: tier = 0; break;
         }
         float[] notes = chords[tier];
-        float len = 0.5f + tier * 0.25f;
+        float len = 0.55f + tier * 0.3f;
         float[] b = Buf(len);
+
+        // Uderzenie na zatrzymanie paska: niski "thump" + szum, mocniejszy dla rzadszych
+        AddTone(b, 0f, 0.12f, 160, 70, Wave.Sine, 0.6f + tier * 0.08f, 0.001f, 5f);
+        AddNoise(b, 0f, 0.05f, 0.3f + tier * 0.06f, 0.6f, 6f);
+
+        // Akord: nuty prawie razem (szybkie "rozbicie"), dla Classified+ z oktawą wyżej
         for (int i = 0; i < notes.Length; i++)
-            AddTone(b, i * 0.055f, len - i * 0.055f, notes[i], notes[i], tier >= 3 ? Wave.Sine : Wave.Triangle, 0.45f, 0.004f, 2.5f);
+        {
+            float start = 0.02f + i * 0.025f;
+            AddTone(b, start, len - start, notes[i], notes[i], Wave.Sine, 0.32f, 0.006f, 2.2f);
+            AddTone(b, start, len - start, notes[i] * 2f, notes[i] * 2f, Wave.Triangle, tier >= 2 ? 0.1f : 0.04f, 0.006f, 3f);
+        }
+        // "Shing": rosnący błysk szumu dla Covert / Gold, iskry dla Gold
         if (tier >= 3)
-            for (int i = 0; i < 8; i++) AddTone(b, 0.2f + i * 0.06f, 0.15f, 2093 + i * 260, 2093 + i * 260, Wave.Sine, 0.1f, 0.001f, 6f);
+        {
+            int s0 = (int)(0.03f * SampleRate), n = (int)(0.5f * SampleRate);
+            float y = 0f;
+            for (int i = 0; i < n && s0 + i < b.Length; i++)
+            {
+                float k = i / (float)n;
+                y += 0.75f * (Random.Range(-1f, 1f) - y);
+                float hp = Random.Range(-1f, 1f) - y; // górne pasmo
+                b[s0 + i] += hp * 0.22f * Mathf.Sin(k * Mathf.PI) * (1f - k);
+            }
+        }
+        if (tier >= 4)
+            for (int i = 0; i < 10; i++) AddTone(b, 0.15f + i * 0.055f, 0.18f, 2349 + i * 210, 2349 + i * 210, Wave.Sine, 0.09f, 0.001f, 6f);
         return Make("Reveal_" + rarity, b);
     }
 

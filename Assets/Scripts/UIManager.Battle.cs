@@ -349,6 +349,7 @@ public partial class UIManager
                 float duration = 3.2f;
                 RouletteLane a = CreateRouletteLane(round.container, round.playerItem, 0f, height, tileWidth, duration, battlePlayerLane);
                 RouletteLane b = CreateRouletteLane(round.container, round.botItem, 0f, height, tileWidth, duration + 0.25f, battleBotLane);
+                AudioManager.Sfx(Sound.CaseOpen);
                 float startX = -(tileWidth * 0.5f);
                 int lastTile = int.MinValue;
                 for (float t = 0f; t < b.duration && !skipBattle; t += AnimDelta)
@@ -358,7 +359,8 @@ public partial class UIManager
                         float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / lane.duration), 4f);
                         lane.strip.anchoredPosition = new Vector2(Mathf.Lerp(startX, lane.endX, k), 0f);
                     }
-                    TickOnTile(b.strip, tileWidth, ref lastTile, Sound.CaseTick); // tiki z jednego paska (bota — kręci się dłużej)
+                    float tension = Mathf.Clamp01((t / b.duration - 0.75f) / 0.25f);
+                    TickOnTile(b.strip, tileWidth, ref lastTile, Sound.CaseTick, 1f + 0.07f * tension); // tiki z jednego paska (bota — kręci się dłużej)
                     yield return null;
                 }
                 if (!skipBattle && AudioManager.Instance != null)
